@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+lib/
+*.tsbuildinfo
+
+# Local runtime state / secrets (never commit)
+.uw/
+.llmkeys/
+*.env
+*.env.*
+*.key
+*.pem
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Logs & temp
+*.log
+tmp/
+.tmp/
+coverage/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json

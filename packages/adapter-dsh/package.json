@@ -1,0 +1,26 @@
+{
+  "name": "@uw/adapter-dsh",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness (dsh) + pi-ai adapter for UltimateWrap. Zero CCR dependency.",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./catalog-export": "./src/catalog-export.mjs",
+    "./observer": "./src/observer.mjs",
+    "./policy-writer": "./src/policy-writer.mjs",
+    "./provider-bridge": "./src/provider-bridge.mjs",
+    "./launcher": "./src/launcher.mjs",
+    "./doctor": "./src/doctor.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@uw/core": "workspace:*"
+  },
+  "scripts": {
+    "test": "node --test test/**/*.test.mjs"
+  },
+  "license": "MIT"
+}

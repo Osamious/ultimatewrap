@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "description": "Curated public LLM provider templates for UltimateWrap onboarding (zero personal keys or private relays).",
+  "providers": [
+    {
+      "provider": "openai",
+      "displayName": "OpenAI",
+      "baseUrl": "https://api.openai.com/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://platform.openai.com/docs/api-reference",
+      "authEnvHint": "OPENAI_API_KEY",
+      "notes": "Supports both openai-completions and openai-responses."
+    },
+    {
+      "provider": "anthropic",
+      "displayName": "Anthropic",
+      "baseUrl": "https://api.anthropic.com/v1",
+      "wire": "anthropic-messages",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://docs.anthropic.com/en/api/getting-started",
+      "authEnvHint": "ANTHROPIC_API_KEY",
+      "notes": "Uses x-api-key and anthropic-version headers."
+    },
+    {
+      "provider": "google",
+      "displayName": "Google Gemini API",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "wire": "google-generative-ai",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://ai.google.dev/gemini-api/docs",
+      "authEnvHint": "GEMINI_API_KEY",
+      "notes": "Uses x-goog-api-key header; strips models/ prefix during discovery."
+    },
+    {
+      "provider": "deepseek",
+      "displayName": "DeepSeek",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://api-docs.deepseek.com/",
+      "authEnvHint": "DEEPSEEK_API_KEY",
+      "notes": "OpenAI-compatible chat and reasoning API."
+    },
+    {
+      "provider": "openrouter",
+      "displayName": "OpenRouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://openrouter.ai/docs/quickstart",
+      "authEnvHint": "OPENROUTER_API_KEY",
+      "notes": "Multi-vendor aggregator with free and paid tiers."
+    },
+    {
+      "provider": "groq",
+      "displayName": "Groq",
+      "baseUrl": "https://api.groq.com/openai/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://console.groq.com/docs/openai",
+      "authEnvHint": "GROQ_API_KEY",
+      "notes": "High-speed LPU inference with OpenAI-compatible API."
+    },
+    {
+      "provider": "mistral",
+      "displayName": "Mistral AI",
+      "baseUrl": "https://api.mistral.ai/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://docs.mistral.ai/api/",
+      "authEnvHint": "MISTRAL_API_KEY",
+      "notes": "OpenAI-compatible chat and coding models."
+    },
+    {
+      "provider": "together",
+      "displayName": "Together AI",
+      "baseUrl": "https://api.together.xyz/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://docs.together.ai/docs/openai-api-compatibility",
+      "authEnvHint": "TOGETHER_API_KEY",
+      "notes": "Open-weights inference platform."
+    },
+    {
+      "provider": "fireworks",
+      "displayName": "Fireworks AI",
+      "baseUrl": "https://api.fireworks.ai/inference/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://docs.fireworks.ai/api-reference/introduction",
+      "authEnvHint": "FIREWORKS_API_KEY",
+      "notes": "Fast serverless and dedicated open-weights endpoints."
+    },
+    {
+      "provider": "xai",
+      "displayName": "xAI",
+      "baseUrl": "https://api.x.ai/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://docs.x.ai/docs/overview",
+      "authEnvHint": "XAI_API_KEY",
+      "notes": "Grok models over OpenAI-compatible API."
+    },
+    {
+      "provider": "nvidia",
+      "displayName": "NVIDIA NIM",
+      "baseUrl": "https://integrate.api.nvidia.com/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://docs.api.nvidia.com/nim/reference/llm-apis",
+      "authEnvHint": "NVIDIA_API_KEY",
+      "notes": "Hosted NVIDIA NIM catalog with OpenAI-compatible endpoints."
+    },
+    {
+      "provider": "ollama",
+      "displayName": "Ollama (Local)",
+      "baseUrl": "http://127.0.0.1:11434/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://github.com/ollama/ollama/blob/main/docs/openai.md",
+      "authEnvHint": "OLLAMA_API_KEY",
+      "notes": "Local loopback OpenAI-compatible inference server."
+    },
+    {
+      "provider": "cohere",
+      "displayName": "Cohere",
+      "baseUrl": "https://api.cohere.ai/compatibility/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://docs.cohere.com/docs/compatibility-api",
+      "authEnvHint": "COHERE_API_KEY",
+      "notes": "Cohere OpenAI-compatible endpoint."
+    },
+    {
+      "provider": "cerebras",
+      "displayName": "Cerebras",
+      "baseUrl": "https://api.cerebras.ai/v1",
+      "wire": "openai-completions",
+      "modelsEndpoint": "/models",
+      "docsUrl": "https://inference-docs.cerebras.ai/openai",
+      "authEnvHint": "CEREBRAS_API_KEY",
+      "notes": "Wafer-scale high-throughput OpenAI-compatible inference."
+    },
+    {
+      "provider": "perplexity",
+      "displayName": "Perplexity",
+      "baseUrl": "https://api.perplexity.ai",
+      "wire": "openai-completions",
+      "modelsEndpoint": null,
+      "docsUrl": "https://docs.perplexity.ai/",
+      "authEnvHint": "PERPLEXITY_API_KEY",
+      "notes": "Sonar search-augmented chat completions."
+    }
+  ]
+}

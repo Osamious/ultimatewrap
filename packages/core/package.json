@@ -1,0 +1,28 @@
+{
+  "name": "@uw/core",
+  "version": "0.1.0",
+  "description": "Harness-agnostic core for UltimateWrap: config, cross-platform vault, 3-feed catalog, discovery, inventory, health, policy, probing, and extension hooks.",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./config": "./src/config/index.mjs",
+    "./util": "./src/util/index.mjs",
+    "./vault": "./src/vault/index.mjs",
+    "./catalog": "./src/catalog/index.mjs",
+    "./discovery": "./src/discovery/index.mjs",
+    "./bench": "./src/bench/index.mjs",
+    "./health": "./src/health/index.mjs",
+    "./inventory": "./src/inventory/index.mjs",
+    "./policy": "./src/policy/index.mjs",
+    "./extensions": "./src/extensions/index.mjs",
+    "./migrate": "./src/migrate/index.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/**/*.test.mjs"
+  },
+  "license": "MIT"
+}

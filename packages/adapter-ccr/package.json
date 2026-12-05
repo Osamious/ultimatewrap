@@ -1,0 +1,26 @@
+{
+  "name": "@uw/adapter-ccr",
+  "version": "0.1.0",
+  "description": "Claude Code + CCR adapter for UltimateWrap. Zero DeepSeek Harness dependency.",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./client": "./src/client.mjs",
+    "./apply": "./src/apply.mjs",
+    "./health-watch": "./src/health-watch.mjs",
+    "./transport": "./src/transport.mjs",
+    "./picker": "./src/picker.mjs",
+    "./doctor": "./src/doctor.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@uw/core": "workspace:*"
+  },
+  "scripts": {
+    "test": "node --test test/**/*.test.mjs"
+  },
+  "license": "MIT"
+}

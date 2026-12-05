@@ -1,0 +1,25 @@
+{
+  "name": "@uw/cli",
+  "version": "0.1.0",
+  "description": "Command-line interface for UltimateWrap (uw).",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "bin": {
+    "uw": "./bin/uw.mjs",
+    "uwdoctor": "./bin/uwdoctor.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@uw/core": "workspace:*"
+  },
+  "optionalDependencies": {
+    "@uw/adapter-dsh": "workspace:*",
+    "@uw/adapter-ccr": "workspace:*"
+  },
+  "scripts": {
+    "test": "node --test test/**/*.test.mjs"
+  },
+  "license": "MIT"
+}

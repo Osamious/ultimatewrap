@@ -1,0 +1,22 @@
+{
+  "name": "ultimatewrap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Modular multi-provider LLM key vault, catalog, benchmarking, and harness adapter toolkit (DeepSeek Harness + pi-ai, Claude Code + CCR, or both).",
+  "type": "module",
+  "packageManager": "pnpm@11.28.5",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "test:boundaries": "node --test scripts/check-boundaries.test.mjs",
+    "test:core": "pnpm --filter @uw/core test",
+    "test:dsh": "pnpm --filter @uw/adapter-dsh test",
+    "test:ccr": "pnpm --filter @uw/adapter-ccr test",
+    "test:cli": "pnpm --filter @uw/cli test",
+    "test": "pnpm run check:boundaries && pnpm run test:boundaries && pnpm -r test",
+    "build": "pnpm -r --if-present build"
+  },
+  "license": "MIT"
+}

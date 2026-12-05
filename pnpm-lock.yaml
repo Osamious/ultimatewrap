@@ -1,0 +1,36 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  packages/adapter-ccr:
+    dependencies:
+      '@uw/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/adapter-dsh:
+    dependencies:
+      '@uw/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/cli:
+    dependencies:
+      '@uw/core':
+        specifier: workspace:*
+        version: link:../core
+    optionalDependencies:
+      '@uw/adapter-ccr':
+        specifier: workspace:*
+        version: link:../adapter-ccr
+      '@uw/adapter-dsh':
+        specifier: workspace:*
+        version: link:../adapter-dsh
+
+  packages/core: {}
