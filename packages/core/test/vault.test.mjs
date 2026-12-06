@@ -11,6 +11,7 @@ import {
   resolveHostPath,
   resolveBackendName,
   createVaultBackend,
+  createCredentialLookup,
   FileVaultError,
   ProviderValidationError,
   resolveWireProtocol,
@@ -144,6 +145,80 @@ test("wincred & wsl-wincred backends exchange secrets strictly via stdin and sup
   });
   assert.equal(wsl.delete("LLMKEY:groq.free"), true);
   assert.equal(wsl.has("LLMKEY:groq.free"), false);
+});
+
+test("wincred backend uses 30s default timeout, retries transient ETIMEDOUT once, and fails immediately on non-timeout errors", () => {
+  let calls = 0;
+  let seenTimeout = null;
+  const transient = createVaultBackend({
+    configured: "wincred",
+    runCommand: (_cmd, _args, opts) => {
+      calls += 1;
+      seenTimeout = opts.timeout;
+      if (calls === 1) {
+        const err = new Error("spawnSync powershell ETIMEDOUT");
+        err.code = "ETIMEDOUT";
+        return { error: err, status: null, stdout: "" };
+      }
+      return { status: 0, stdout: JSON.stringify({ "LLMKEY:openai.paid": "val-retry" }) };
+    },
+  });
+  assert.deepEqual(transient.batchGet(["LLMKEY:openai.paid"]), { "LLMKEY:openai.paid": "val-retry" });
+  assert.equal(calls, 2);
+  assert.equal(seenTimeout, 30_000);
+
+  let nonTimeoutCalls = 0;
+  const enoent = createVaultBackend({
+    configured: "wincred",
+    runCommand: () => {
+      nonTimeoutCalls += 1;
+      const err = new Error("spawnSync powershell ENOENT");
+      err.code = "ENOENT";
+      return { error: err, status: null, stdout: "" };
+    },
+  });
+  assert.throws(() => enoent.get("LLMKEY:openai.paid"), /ENOENT/);
+  assert.equal(nonTimeoutCalls, 1);
+});
+
+test("createCredentialLookup lazily prefetches via a single batchGet and caches hits/misses", () => {
+  let getBackendCalls = 0;
+  let batchCalls = 0;
+  let singleCalls = 0;
+  const backend = {
+    batchGet(targets) {
+      batchCalls += 1;
+      assert.deepEqual(targets, ["LLMKEY:a", "LLMKEY:b"]);
+      return { "LLMKEY:a": "secret-a" };
+    },
+    get(target) {
+      singleCalls += 1;
+      return target === "LLMKEY:extra" ? "secret-extra" : null;
+    },
+  };
+
+  const lookup = createCredentialLookup(
+    () => {
+      getBackendCalls += 1;
+      return backend;
+    },
+    ["LLMKEY:a", "LLMKEY:a", "LLMKEY:b", null, ""],
+  );
+  // Lazy: nothing called before first lookup
+  assert.equal(getBackendCalls, 0);
+  assert.equal(batchCalls, 0);
+
+  assert.equal(lookup("LLMKEY:a"), "secret-a");
+  assert.equal(lookup("LLMKEY:a"), "secret-a");
+  assert.equal(lookup("LLMKEY:b"), null);
+  assert.equal(lookup("LLMKEY:b"), null);
+  assert.equal(batchCalls, 1);
+  assert.equal(singleCalls, 0);
+
+  // Non-prefetched target falls back once and caches
+  assert.equal(lookup("LLMKEY:extra"), "secret-extra");
+  assert.equal(lookup("LLMKEY:extra"), "secret-extra");
+  assert.equal(singleCalls, 1);
 });
 
 test("libsecret and keychain backends pass secrets over stdin (never argv)", () => {

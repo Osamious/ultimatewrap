@@ -585,3 +585,435 @@ test("uw schedule add/remove/keys manages per-key weekly refresh and uw refresh 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("CLI discover, sync, bench, and fidelity integrate extension syntheticProviders without vault keys", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "uw-cli-synth-"));
+  try {
+    const uwHome = path.join(tmp, "uw");
+    const vaultDir = path.join(tmp, "vault");
+    const profileDir = path.join(tmp, "dsh-profile");
+    fs.mkdirSync(profileDir, { recursive: true });
+    const backend = createFileEncBackend({ vaultDir, passphrase: "pw" });
+    const env = {};
+
+    await runCli(["init", "--adapters", "dsh", "--backend", "file-enc"], { uwHome, vaultDir, backend, env });
+    await runCli(
+      ["provider", "add", "--name", "synthrelay", "--base-url", "https://api.synthrelay.test/v1", "--wire", "anthropic-messages"],
+      { uwHome, vaultDir, backend, env },
+    );
+
+    const extDir = path.join(uwHome, "extensions", "synth-relay-ext");
+    fs.mkdirSync(extDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(extDir, "uw-extension.json"),
+      JSON.stringify({ id: "synth-relay-ext", version: "1.0.0", entry: "./index.mjs" }),
+    );
+    fs.writeFileSync(
+      path.join(extDir, "index.mjs"),
+      [
+        `export const syntheticProviders = [{`,
+        `  provider: "synthrelay",`,
+        `  key: { id: "relay.synthrelay.sub", tier: "sub", credentialTarget: "LLMKEY:relay.synthrelay.sub" },`,
+        `  profile: { baseUrl: "https://api.synthrelay.test/v1", wire: "anthropic-messages", planCovered: true },`,
+        `  discover: async ({ fetchImpl, now }) => {`,
+        `    const res = await fetchImpl("http://127.0.0.1:49992/v1/models");`,
+        `    const body = await res.json();`,
+        `    return {`,
+        `      outcome: "ok",`,
+        `      status: res.status,`,
+        `      checkedAt: now().toISOString(),`,
+        `      models: body.data.map((m) => ({ id: m.id, contextWindow: m.max_input_tokens, maxOutputTokens: m.max_tokens })),`,
+        `    };`,
+        `  },`,
+        `  probe: {`,
+        `    baseUrl: "http://127.0.0.1:49992/v1",`,
+        `    apiKey: "relay-dummy",`,
+        `    skipFidelity: true,`,
+        `    resolveTarget: (row, target) => ({ ...target, model: String(row.model).replace(/\\[1m\\]$/i, "") }),`,
+        `  },`,
+        `}];`,
+      ].join("\n"),
+    );
+
+    const seenUrls = [];
+    const seenModels = [];
+    const fetchImpl = async (url, init = {}) => {
+      seenUrls.push(String(url));
+      if (String(url).endsWith("/v1/models")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: [{ id: "synth-model-1[1m]", max_input_tokens: 1_000_000, max_tokens: 64_000 }],
+          }),
+        };
+      }
+      if (String(url).endsWith("/v1/messages")) {
+        const reqBody = JSON.parse(init.body);
+        seenModels.push(reqBody.model);
+        const sse = [
+          `event: content_block_delta`,
+          `data: ${JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: "Hello from synth relay" } })}`,
+          ``,
+          `event: message_stop`,
+          `data: ${JSON.stringify({ type: "message_stop" })}`,
+          ``,
+        ].join("\n");
+        return {
+          ok: true,
+          status: 200,
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(sse));
+              controller.close();
+            },
+          }),
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const disc = await runCli(["discover", "--provider", "synthrelay", "--json"], {
+      uwHome,
+      vaultDir,
+      backend,
+      env,
+      fetchImpl,
+    });
+    assert.equal(disc.exitCode, 0);
+    assert.equal(disc.data.providers.synthrelay.outcome, "ok");
+    assert.equal(disc.data.providers.synthrelay.models.length, 1);
+
+    const sync = await runCli(["sync", "--profile-dir", profileDir, "--json"], {
+      uwHome,
+      vaultDir,
+      backend,
+      env,
+    });
+    assert.equal(sync.exitCode, 0);
+    assert.equal(sync.data.inventorySummary.providerCount, 1);
+    assert.equal(sync.data.inventorySummary.modelCount, 1);
+
+    const exp = JSON.parse(
+      fs.readFileSync(path.join(uwPaths(uwHome).stateDir, "catalog-export.json"), "utf8"),
+    );
+    assert.equal(exp.records.length, 1);
+    assert.equal(exp.records[0].provider, "synthrelay");
+    assert.equal(exp.records[0].wire, "anthropic");
+    assert.equal(exp.records[0].baseUrl, "https://api.synthrelay.test/v1");
+    assert.equal(exp.records[0].credentialTarget, "LLMKEY:relay.synthrelay.sub");
+    assert.equal(exp.records[0].display.badge, "PLAN");
+    assert.equal(exp.records[0].contextWindow, 1_000_000);
+    assert.equal(exp.records[0].maxOutputTokens, 64_000);
+
+    // Bench routes through the extension's loopback probe target and strips [1m]
+    const bench = await runCli(["bench", "--provider", "synthrelay", "--json"], {
+      uwHome,
+      vaultDir,
+      backend,
+      env,
+      fetchImpl,
+    });
+    assert.equal(bench.exitCode, 0);
+    assert.equal(bench.data.probed, 1);
+    assert.ok(seenUrls.includes("http://127.0.0.1:49992/v1/messages"));
+    assert.deepEqual(seenModels, ["synth-model-1"]);
+
+    // Fidelity respects skipFidelity: true
+    const fid = await runCli(["fidelity", "--provider", "synthrelay", "--json"], {
+      uwHome,
+      vaultDir,
+      backend,
+      env,
+      fetchImpl,
+    });
+    assert.equal(fid.exitCode, 0);
+    assert.equal(fid.data.probed, 0);
+    assert.equal(fid.data.excludedRows, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("uw refresh logs real-time per-model and periodic progress lines for bench and fidelity", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "uw-cli-progress-"));
+  try {
+    const uwHome = path.join(tmp, "uw");
+    const vaultDir = path.join(tmp, "vault");
+    const profileDir = path.join(tmp, "dsh-profile");
+    fs.mkdirSync(profileDir, { recursive: true });
+    const backend = createFileEncBackend({ vaultDir, passphrase: "pw" });
+    const env = {};
+
+    await runCli(["init", "--adapters", "dsh", "--backend", "file-enc"], { uwHome, vaultDir, backend, env });
+    await runCli(
+      ["provider", "add", "--name", "goodprov", "--base-url", "https://api.goodprov.test/v1", "--wire", "openai-completions"],
+      { uwHome, vaultDir, backend, env },
+    );
+    await runCli(
+      ["provider", "add", "--name", "badprov", "--base-url", "https://api.badprov.test/v1", "--wire", "openai-completions"],
+      { uwHome, vaultDir, backend, env },
+    );
+    await runCli(["key", "add", "--provider", "goodprov", "--tier", "free"], {
+      uwHome,
+      vaultDir,
+      backend,
+      env,
+      readSecret: async () => "sk-good-test-12345",
+    });
+    await runCli(["key", "add", "--provider", "badprov", "--tier", "free"], {
+      uwHome,
+      vaultDir,
+      backend,
+      env,
+      readSecret: async () => "sk-bad-test-12345",
+    });
+
+    const sseBody = (lines) =>
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(lines.join("\n")));
+          controller.close();
+        },
+      });
+
+    const fetchImpl = async (url, init = {}) => {
+      const s = String(url);
+      if (s.endsWith("/models")) {
+        const list = s.includes("goodprov")
+          ? [{ id: "g-1" }, { id: "g-2" }]
+          : [{ id: "b-1" }, { id: "b-2" }, { id: "b-3" }];
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          text: async () => JSON.stringify({ data: list }),
+        };
+      }
+      if (s.includes("badprov")) {
+        return {
+          ok: false,
+          status: 401,
+          text: async () => "invalid api key",
+        };
+      }
+      const reqBody = JSON.parse(init.body ?? "{}");
+      if (Array.isArray(reqBody.tools) && reqBody.tools.length > 0) {
+        return {
+          ok: true,
+          status: 200,
+          body: sseBody([
+            `data: ${JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "call_1",
+                        function: { name: "get_weather", arguments: JSON.stringify({ city: "Tokyo", unit: "celsius" }) },
+                      },
+                    ],
+                  },
+                },
+              ],
+            })}`,
+            "",
+            "data: [DONE]",
+            "",
+          ]),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        body: sseBody([
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "Hello world!" } }] })}`,
+          "",
+          "data: [DONE]",
+          "",
+        ]),
+      };
+    };
+
+    const ref = await runCli(
+      ["refresh", "--skip-catalog", "--progress-every", "2", "--profile-dir", profileDir, "--json"],
+      { uwHome, vaultDir, backend, env, fetchImpl },
+    );
+    assert.equal(ref.exitCode, 0);
+
+    const logPath = path.join(uwPaths(uwHome).logsDir, "weekly-refresh.log");
+    const logText = fs.readFileSync(logPath, "utf8");
+    const lines = logText.trim().split(/\r?\n/);
+
+    // Stage start lines
+    assert.ok(lines.some((l) => l.includes("bench start: 5 model(s)")), "logs bench start");
+    assert.ok(lines.some((l) => l.includes("fidelity start: 5 model(s)")), "logs fidelity start");
+
+    // Per-model bench lines (round-robin across goodprov & badprov, including auth failure + muted provider-auth skips)
+    assert.ok(lines.some((l) => l.includes("bench [1/5] goodprov/g-1: ok")), "logs per-model bench ok");
+    assert.ok(lines.some((l) => l.includes("bench [2/5] badprov/b-1: auth")), "logs bench auth error");
+    assert.ok(lines.some((l) => l.includes("bench [3/5] goodprov/g-2: ok")), "logs second bench ok");
+    const mutedLines = lines.filter((l) => l.includes("skip (provider-auth; muting further skips for badprov)"));
+    assert.equal(mutedLines.length, 1, "mutes repetitive provider-auth skips after the first per provider");
+    assert.ok(!lines.some((l) => l.includes("badprov/b-3: skip")), "subsequent provider-auth skip is muted");
+
+    // Periodic bench progress lines
+    assert.ok(lines.some((l) => l.includes("bench progress: 2/5 (40.0%)")), "logs periodic bench progress at 2/5");
+    assert.ok(lines.some((l) => l.includes("bench progress: 5/5 (100.0%)")), "logs final bench progress at 5/5");
+
+    // Per-model & periodic fidelity lines
+    assert.ok(lines.some((l) => l.includes("fidelity [1/5] goodprov/g-1: pass")), "logs per-model fidelity pass");
+    assert.ok(lines.some((l) => l.includes("fidelity [3/5] badprov/b-1: fail")), "logs per-model fidelity fail");
+    assert.ok(lines.some((l) => l.includes("fidelity progress: 2/5 (40.0%)")), "logs periodic fidelity progress");
+    assert.ok(lines.some((l) => l.includes("fidelity progress: 5/5 (100.0%)")), "logs final fidelity progress");
+
+    // Standalone `uw bench` streams progress lines when ctx.onLog is provided (all cached/reused here)
+    const standaloneLogs = [];
+    const benchOnly = await runCli(["bench", "--json"], {
+      uwHome,
+      vaultDir,
+      backend,
+      env,
+      fetchImpl,
+      onLog: (msg) => standaloneLogs.push(msg),
+    });
+    assert.equal(benchOnly.exitCode, 0);
+    assert.ok(standaloneLogs.some((l) => l.includes("bench start: 5 model(s)")));
+    assert.ok(standaloneLogs.some((l) => l.includes("bench progress:")));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("uw discover, bench, and fidelity batch-prefetch credentials once per stage and checkpoint bench.json mid-run", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "uw-cli-batch-checkpoint-"));
+  try {
+    const uwHome = path.join(tmp, "uw");
+    const vaultDir = path.join(tmp, "vault");
+    const profileDir = path.join(tmp, "dsh-profile");
+    fs.mkdirSync(profileDir, { recursive: true });
+    const rawBackend = createFileEncBackend({ vaultDir, passphrase: "pw" });
+    const counts = { get: 0, batchGet: 0 };
+    const countingBackend = {
+      name: rawBackend.name,
+      set: (t, s) => rawBackend.set(t, s),
+      delete: (t) => rawBackend.delete(t),
+      has: (t) => rawBackend.has(t),
+      get: (t) => {
+        counts.get += 1;
+        return rawBackend.get(t);
+      },
+      batchGet: (targets) => {
+        counts.batchGet += 1;
+        return rawBackend.batchGet(targets);
+      },
+    };
+    const env = {};
+
+    await runCli(["init", "--adapters", "dsh", "--backend", "file-enc"], { uwHome, vaultDir, backend: rawBackend, env });
+    await runCli(
+      ["provider", "add", "--name", "alpha", "--base-url", "https://api.alpha.test/v1", "--wire", "openai-completions"],
+      { uwHome, vaultDir, backend: rawBackend, env },
+    );
+    await runCli(
+      ["provider", "add", "--name", "beta", "--base-url", "https://api.beta.test/v1", "--wire", "openai-completions"],
+      { uwHome, vaultDir, backend: rawBackend, env },
+    );
+    await runCli(["key", "add", "--provider", "alpha", "--tier", "free"], {
+      uwHome,
+      vaultDir,
+      backend: rawBackend,
+      env,
+      readSecret: async () => "sk-alpha-batch-1234",
+    });
+    await runCli(["key", "add", "--provider", "beta", "--tier", "free"], {
+      uwHome,
+      vaultDir,
+      backend: rawBackend,
+      env,
+      readSecret: async () => "sk-beta-batch-1234",
+    });
+
+    const sseBody = (lines) =>
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(lines.join("\n")));
+          controller.close();
+        },
+      });
+
+    let chatProbeCount = 0;
+    const benchFile = uwPaths(uwHome).benchFile;
+    let sawMidRunCheckpoint = false;
+
+    const fetchImpl = async (url, init = {}) => {
+      const s = String(url);
+      if (s.endsWith("/models")) {
+        const list = s.includes("alpha")
+          ? [{ id: "a-1" }, { id: "a-2" }, { id: "a-3" }]
+          : [{ id: "b-1" }, { id: "b-2" }];
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          text: async () => JSON.stringify({ data: list }),
+        };
+      }
+      const reqBody = JSON.parse(init.body ?? "{}");
+      if (Array.isArray(reqBody.tools) && reqBody.tools.length > 0) {
+        return {
+          ok: true,
+          status: 200,
+          body: sseBody([
+            `data: ${JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "call_1",
+                        function: { name: "get_weather", arguments: JSON.stringify({ city: "Tokyo", unit: "celsius" }) },
+                      },
+                    ],
+                  },
+                },
+              ],
+            })}`,
+            "",
+            "data: [DONE]",
+            "",
+          ]),
+        };
+      }
+      chatProbeCount += 1;
+      if (chatProbeCount === 3 && fs.existsSync(benchFile)) {
+        const mid = JSON.parse(fs.readFileSync(benchFile, "utf8"));
+        if (Object.keys(mid.records ?? {}).length >= 2) sawMidRunCheckpoint = true;
+      }
+      return {
+        ok: true,
+        status: 200,
+        body: sseBody([
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "ok" } }] })}`,
+          "",
+          "data: [DONE]",
+          "",
+        ]),
+      };
+    };
+
+    const ref = await runCli(
+      ["refresh", "--skip-catalog", "--progress-every", "2", "--profile-dir", profileDir, "--json"],
+      { uwHome, vaultDir, backend: countingBackend, env, fetchImpl },
+    );
+    assert.equal(ref.exitCode, 0);
+    // 1 batchGet each for discover, bench, and fidelity (0 per-model/per-provider .get() calls)
+    assert.equal(counts.get, 0, "discover/bench/fidelity must not call per-item backend.get()");
+    assert.equal(counts.batchGet, 3, "exactly one batchGet per stage (discover, bench, fidelity)");
+    assert.equal(sawMidRunCheckpoint, true, "bench.json checkpointed to disk after --progress-every probes");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

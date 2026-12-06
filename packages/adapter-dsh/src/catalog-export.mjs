@@ -19,7 +19,29 @@ import {
   nameKey,
   vendorOf,
   REUPLOAD,
+  resolveOutputModality,
 } from "@uw/core";
+
+/**
+ * The route's display modality (one closed word + its evidence source) from every signal the
+ * inventory holds: the probe's own result and refusal sentence, the catalog entry (never the
+ * inventory's `["text"]` default), and the model id.
+ */
+export function displayModalityOf(m) {
+  const caps = m?.capabilities ?? {};
+  const bench = m?.bench?.primary ?? null;
+  const catalogMatched = caps.outputModalitiesSource
+    ? caps.outputModalitiesSource === "catalog" || Boolean(caps.mode)
+    : Boolean(m?.provenance?.catalogId);
+  const res = resolveOutputModality({
+    id: m?.model ?? "",
+    entry: { mode: caps.mode ?? null, capabilities: { outputModalities: caps.outputModalities ?? [] } },
+    catalogMatched,
+    benchStatus: bench?.status ?? null,
+    benchMessage: `${bench?.message ?? ""}\n${bench?.preview ?? ""}`,
+  });
+  return res ? { outModality: res.v, outModalitySrc: res.src } : { outModality: null, outModalitySrc: null };
+}
 
 export const CATALOG_EXPORT_SCHEMA = 1;
 
@@ -232,6 +254,7 @@ export function buildCatalogExport({
       baseUrl: m.baseUrl,
       credentialTarget: m.credentialTarget,
       weeklyRefresh: m.weeklyRefresh !== false,
+      autoRoute: m.autoRoute !== false,
       extraHeaders: m.extraHeaders ?? null,
       extraBody: m.extraBody ?? null,
       thinkingFormat: m.thinkingFormat ?? null,
@@ -248,6 +271,7 @@ export function buildCatalogExport({
       free: Boolean(m.pricing?.free),
       benchStatus: primaryBench?.status ?? null,
       benchAt: primaryBench?.at ?? null,
+      benchSkipReason: primaryBench?.skipReason ?? null,
       providerStatus: m.health?.providerStatus ?? "ok",
       modelStatus: m.health?.modelStatus ?? "unknown",
       liveSource: m.health?.lastSource ?? null,
@@ -271,8 +295,9 @@ export function buildCatalogExport({
         tools: m.capabilities?.toolCalling ?? null,
         vision: m.capabilities?.vision ?? null,
         reason: m.capabilities?.reasoning ?? null,
-        outModality: Array.isArray(m.capabilities?.outputModalities)
-          ? m.capabilities.outputModalities.join(",")
+        ...displayModalityOf(m),
+        outModalities: Array.isArray(m.capabilities?.outputModalities)
+          ? [...m.capabilities.outputModalities]
           : null,
         provenance: m.provenance?.catalogId ?? null,
       },

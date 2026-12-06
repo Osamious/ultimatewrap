@@ -7,6 +7,7 @@
 // Supported hooks:
 //   - `healthProbes`: extra service health checks
 //   - `credentialProviders`: synthetic/external credential providers for local relays
+//   - `syntheticProviders`: virtual/relay providers without vault registry entries
 //   - `beforeRefresh`: lifecycle hooks invoked before a refresh pass
 //   - `afterRefresh`: lifecycle hooks invoked after a refresh pass
 //   - `trayItems`: extra status/tray items
@@ -18,10 +19,12 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readJsonStrict } from "../util/atomic.mjs";
 import { resolveUwHome, uwPaths } from "../config/paths.mjs";
+import { credentialTarget as formatCredentialTarget } from "../vault/backend.mjs";
 
 export const SUPPORTED_HOOKS = Object.freeze([
   "healthProbes",
   "credentialProviders",
+  "syntheticProviders",
   "beforeRefresh",
   "afterRefresh",
   "trayItems",
@@ -36,6 +39,7 @@ function emptyHooks() {
   return {
     healthProbes: [],
     credentialProviders: [],
+    syntheticProviders: [],
     beforeRefresh: [],
     afterRefresh: [],
     trayItems: [],
@@ -78,6 +82,20 @@ function validateHookValue(hookName, raw) {
       ) {
         throw new Error(
           'hook "credentialProviders" entries must be functions or objects with a `resolve` function',
+        );
+      }
+      out.push(item);
+    } else if (hookName === "syntheticProviders") {
+      if (
+        typeof item !== "function" &&
+        !(
+          isPlainObject(item) &&
+          (typeof item.resolve === "function" ||
+            (typeof item.provider === "string" && item.provider.trim() !== ""))
+        )
+      ) {
+        throw new Error(
+          'hook "syntheticProviders" entries must be functions or objects with a `resolve` function or non-empty `provider` string',
         );
       }
       out.push(item);
@@ -296,6 +314,8 @@ export async function runHook(host, hookName, context = {}) {
         value = await item.probe(context);
       } else if (hookName === "credentialProviders" && typeof item.resolve === "function") {
         value = await item.resolve(context);
+      } else if (hookName === "syntheticProviders" && typeof item.resolve === "function") {
+        value = await item.resolve(context);
       } else {
         value = item;
       }
@@ -306,4 +326,138 @@ export async function runHook(host, hookName, context = {}) {
   }
 
   return { results, errors };
+}
+
+function normalizeSyntheticDescriptor(raw, extensionId) {
+  if (!isPlainObject(raw)) {
+    return { error: "synthetic provider descriptor must be a plain object" };
+  }
+  const provider = typeof raw.provider === "string" ? raw.provider.trim() : "";
+  if (!provider) {
+    return { error: "synthetic provider descriptor missing non-empty `provider`" };
+  }
+
+  const rawKey = isPlainObject(raw.key) ? raw.key : {};
+  const tier = typeof rawKey.tier === "string" && rawKey.tier.trim()
+    ? rawKey.tier.trim()
+    : typeof raw.tier === "string" && raw.tier.trim()
+      ? raw.tier.trim()
+      : "sub";
+  const keyId = typeof rawKey.id === "string" && rawKey.id.trim()
+    ? rawKey.id.trim()
+    : typeof raw.keyId === "string" && raw.keyId.trim()
+      ? raw.keyId.trim()
+      : `synthetic.${provider}.${tier}`;
+  const credTarget = typeof rawKey.credentialTarget === "string" && rawKey.credentialTarget.trim()
+    ? rawKey.credentialTarget.trim()
+    : formatCredentialTarget(keyId);
+
+  const key = {
+    ...rawKey,
+    id: keyId,
+    provider,
+    tier,
+    credentialTarget: credTarget,
+    active: rawKey.active !== false,
+    synthetic: true,
+  };
+
+  const profile = isPlainObject(raw.profile) ? { ...raw.profile } : null;
+  const discover = typeof raw.discover === "function" ? raw.discover : null;
+  const probe = isPlainObject(raw.probe)
+    ? {
+        ...(typeof raw.probe.baseUrl === "string" && raw.probe.baseUrl.trim()
+          ? { baseUrl: raw.probe.baseUrl.trim() }
+          : {}),
+        ...(typeof raw.probe.apiKey === "string" ? { apiKey: raw.probe.apiKey } : {}),
+        ...(typeof raw.probe.resolveTarget === "function"
+          ? { resolveTarget: raw.probe.resolveTarget }
+          : {}),
+        skipBench: Boolean(raw.probe.skipBench),
+        skipFidelity: Boolean(raw.probe.skipFidelity),
+      }
+    : null;
+
+  return {
+    descriptor: {
+      provider,
+      key,
+      profile,
+      discover,
+      probe,
+      overrideExisting: Boolean(raw.overrideExisting),
+      extensionId,
+    },
+  };
+}
+
+/**
+ * Collect and normalize synthetic/relay providers registered by loaded extensions.
+ * Never throws on bad extension output; invalid descriptors are isolated in `errors`.
+ */
+export async function collectSyntheticProviders(host, context = {}) {
+  if (!host?.hooks?.syntheticProviders?.length) {
+    return { providers: [], byProvider: new Map(), errors: [] };
+  }
+  const { results, errors } = await runHook(host, "syntheticProviders", context);
+  const allErrors = [...errors];
+  const providers = [];
+  const byProvider = new Map();
+
+  for (const { extensionId, value } of results) {
+    if (value === null || value === undefined) continue;
+    const items = Array.isArray(value) ? value : [value];
+    for (const raw of items) {
+      if (raw === null || raw === undefined) continue;
+      const { descriptor, error } = normalizeSyntheticDescriptor(raw, extensionId);
+      if (error) {
+        allErrors.push({ extensionId, error });
+        continue;
+      }
+      if (byProvider.has(descriptor.provider)) continue;
+      byProvider.set(descriptor.provider, descriptor);
+      providers.push(descriptor);
+    }
+  }
+
+  return { providers, byProvider, errors: allErrors };
+}
+
+/**
+ * Merge extension-supplied synthetic providers into vault `providers` and `chosenKeys`.
+ * Existing vault keys take precedence unless `descriptor.overrideExisting` is true.
+ * Existing vault profile `baseUrl` and `wire` are preserved when present so host-pinning
+ * contracts remain aligned with `providers.json`.
+ */
+export function mergeSyntheticProviders({
+  providers = {},
+  chosenKeys = {},
+  syntheticProviders = [],
+} = {}) {
+  const mergedProviders = { ...(providers ?? {}) };
+  const mergedChosenKeys = { ...(chosenKeys ?? {}) };
+  const applied = [];
+
+  for (const sp of syntheticProviders ?? []) {
+    if (!sp?.provider || !sp?.key?.id || sp.key.active === false) continue;
+    if (Object.hasOwn(mergedChosenKeys, sp.provider) && !sp.overrideExisting) continue;
+
+    const existingProfile = mergedProviders[sp.provider];
+    if (!existingProfile && !sp.profile) continue;
+
+    const mergedProfile = {
+      ...(existingProfile ?? {}),
+      ...(sp.profile ?? {}),
+      ...(existingProfile?.baseUrl ? { baseUrl: existingProfile.baseUrl } : {}),
+      ...(existingProfile?.wire ? { wire: existingProfile.wire } : {}),
+    };
+
+    if (!mergedProfile.baseUrl) continue;
+
+    mergedProviders[sp.provider] = mergedProfile;
+    mergedChosenKeys[sp.provider] = { ...sp.key, synthetic: true };
+    applied.push(sp.provider);
+  }
+
+  return { providers: mergedProviders, chosenKeys: mergedChosenKeys, applied };
 }

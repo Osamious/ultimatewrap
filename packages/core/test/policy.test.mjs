@@ -41,6 +41,8 @@ test("funnel helpers normalize siblings, strip [1m], and reject refusal-removed 
   assert.equal(nameKey("deepseek/deepseek-v3-2025-03-24:free"), "deepseek-v3");
   assert.equal(vendorOf("deepseek/deepseek-v3"), "deepseek");
   assert.equal(POOL_ALIAS_RE.test("openrouter/auto"), true);
+  assert.equal(POOL_ALIAS_RE.test("copilot-fusion"), true);
+  assert.equal(POOL_ALIAS_RE.test("githubcopilot/copilot-fusion"), true);
   assert.equal(refusalRemovedReason("llama-3-70b-abliterated"), "refusal-removed");
   assert.equal(refusalRemovedReason("qwen-heretic"), "refusal-removed");
   assert.equal(nonAgentReason("text-embedding-3-large"), "non-agent-model");

@@ -3,6 +3,9 @@
 import fs from "node:fs";
 import {
   loadConfig,
+  loadExtensions,
+  collectSyntheticProviders,
+  mergeSyntheticProviders,
   loadVaultMetadata,
   filterRegistry,
   chooseKeys,
@@ -13,6 +16,7 @@ import {
   loadHealthStore,
   buildInventory,
   saveInventory,
+  loadExtraModels,
   loadOwnerPolicy,
   compilePolicy,
   writeCompiledPolicy,
@@ -22,12 +26,26 @@ import {
 import { loadEnabledAdapters } from "../adapters.mjs";
 import { toFlagList } from "../argv.mjs";
 
-export function rebuildCanonicalState(ctx, { dryRun = false } = {}) {
+export async function rebuildCanonicalState(ctx, { dryRun = false } = {}) {
   const paths = uwPaths(ctx.uwHome);
   const cfg = loadConfig(ctx.uwHome);
   const meta = loadVaultMetadata(ctx.vaultDir);
   const filtered = filterRegistry(meta.keys, meta.providers);
-  const chosenKeys = chooseKeys(filtered, meta.keyChoices);
+  const vaultChosenKeys = chooseKeys(filtered, meta.keyChoices);
+  const extHost = await loadExtensions({ uwHome: ctx.uwHome, config: cfg });
+  const synth = await collectSyntheticProviders(extHost, {
+    uwHome: ctx.uwHome,
+    config: cfg,
+    vaultDir: ctx.vaultDir,
+    providers: meta.providers,
+    chosenKeys: vaultChosenKeys,
+  });
+  const { providers, chosenKeys } = mergeSyntheticProviders({
+    providers: meta.providers,
+    chosenKeys: vaultChosenKeys,
+    syntheticProviders: synth.providers,
+  });
+
   let catalog = null;
   try {
     if (fs.existsSync(paths.catalogModelsFile)) catalog = loadCatalog(paths.catalogModelsFile);
@@ -38,9 +56,10 @@ export function rebuildCanonicalState(ctx, { dryRun = false } = {}) {
   const benchStore = loadBenchStore(paths.benchFile);
   const fidelityStore = readJsonOr(paths.fidelityFile, null);
   const healthStore = loadHealthStore(paths.healthFile);
+  const extraModels = loadExtraModels(paths.extraModelsFile);
 
   const inventory = buildInventory({
-    providers: meta.providers,
+    providers,
     chosenKeys,
     catalog,
     discovered,
@@ -48,6 +67,7 @@ export function rebuildCanonicalState(ctx, { dryRun = false } = {}) {
     fidelityStore,
     healthStore,
     scheduleExcludedKeys: cfg.schedule?.excludedKeys ?? [],
+    extraModels,
     now: ctx.now,
   });
 
@@ -76,7 +96,7 @@ export async function cmdSync({ flags, ctx }) {
   let inventory;
   let compiledPolicy;
   try {
-    ({ inventory, compiledPolicy } = rebuildCanonicalState(ctx, { dryRun }));
+    ({ inventory, compiledPolicy } = await rebuildCanonicalState(ctx, { dryRun }));
   } catch (err) {
     if (err instanceof AmbiguousKeysError) {
       const hints = err.ambiguous.map(

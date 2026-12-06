@@ -20,6 +20,7 @@ import { cmdStatus } from "./commands/status.mjs";
 import { cmdDoctor } from "./commands/doctor.mjs";
 import { cmdSchedule } from "./commands/schedule.mjs";
 import { cmdMigrate } from "./commands/migrate.mjs";
+import { cmdExtraModels } from "./commands/extra-models.mjs";
 
 export const CLI_VERSION = "0.1.0";
 
@@ -37,6 +38,7 @@ const COMMANDS = Object.freeze({
   doctor: cmdDoctor,
   schedule: cmdSchedule,
   migrate: cmdMigrate,
+  "extra-models": cmdExtraModels,
 });
 
 export function formatHelp(installedAdapters = []) {
@@ -62,6 +64,7 @@ export function formatHelp(installedAdapters = []) {
     "  status      Show config, vault, catalog, health, and extension status",
     "  doctor      Run core, extension, and enabled adapter diagnostics (alias: uwdoctor)",
     "  schedule    Manage weekly refresh schedule (show | enable | disable | keys | add | remove | render)",
+    "  extra-models  Models a provider serves but does not list (list | add | remove | mine)",
     "  migrate     Migrate legacy ~/.uw + ~/.llmkeys schemas (supports parallel staging)",
     "",
     "Doctor / Sync options:",
@@ -95,6 +98,7 @@ export async function runCli(
     readClaudeFingerprint = null,
     ccrInstallDir = null,
     claudeConfigDir = null,
+    onLog = null,
     now = () => new Date(),
   } = {},
 ) {
@@ -166,6 +170,7 @@ export async function runCli(
     readClaudeFingerprint,
     ccrInstallDir,
     claudeConfigDir,
+    onLog,
     now,
   };
 

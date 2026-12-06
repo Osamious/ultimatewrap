@@ -28,6 +28,8 @@ export const MODALITY_SRCS = Object.freeze([
   "output",
   "kind",
   "bench-ok",
+  "bench-msg",
+  "id",
 ]);
 
 const own = (table, key) => (Object.hasOwn(table, key) ? table[key] : undefined);
@@ -129,6 +131,100 @@ export function outputModalityOf(entry, capability = null, outputKind = null) {
   }
 
   if (notChat) return { v: "other", src: "kind" };
+  return null;
+}
+
+// Model-id hints. Each token must sit on an id boundary (start, `/ . _ : -`, end, or a digit), so
+// `inkling`, `stepaudio-2.5-chat`, `musica` and `safeguard` never match. Used only when the probe did
+// not answer with text and the catalog gives no specific non-text modality.
+const B = String.raw`(?:^|[\/._:-])`;
+const E = String.raw`(?:$|[\/._:-]|\d)`;
+const ID_HINTS = Object.freeze([
+  [new RegExp(`${B}rerank(?:er)?${E}`, "i"), "rank"],
+  [new RegExp(`${B}(?:text-)?embed(?:ding|dings)?${E}`, "i"), "embed"],
+  [new RegExp(`${B}(?:whisper|transcribe|transcription|asr|stt|speech-to-text)${E}`, "i"), "stt"],
+  [new RegExp(`${B}(?:tts|text-to-speech|lyria|music|suno|voice)${E}`, "i"), "audio"],
+  [new RegExp(`${B}(?:image|images|imagen|dall-e|flux|seedream|recraft|ideogram|midjourney|mj_imagine|sdxl|stable-diffusion|text-to-image)${E}`, "i"), "image"],
+  [new RegExp(`${B}(?:video|veo|sora|kling|seedance|pixverse|hailuo|vidu|wan\\d|text-to-video)${E}`, "i"), "video"],
+  [new RegExp(`${B}(?:omni-)?moderation${E}`, "i"), "mod"],
+  [new RegExp(`${B}ocr${E}`, "i"), "ocr"],
+  [new RegExp(`${B}(?:realtime|native-audio)${E}`, "i"), "live"],
+  // Decision models (Inception `mercury-decide`, Jev decision models): text in, a decision out, not a chat endpoint.
+  [new RegExp(`${B}(?:decide|decision|decisions)${E}`, "i"), "other"],
+]);
+
+/** A modality word suggested by the model id alone, or null. */
+export function modalityFromId(id) {
+  const s = String(id ?? "");
+  for (const [re, word] of ID_HINTS) if (re.test(s)) return word;
+  return null;
+}
+
+// What a provider's own "this is not a chat model" sentence says the model IS.
+const MSG_HINTS = Object.freeze([
+  [/\brerank/i, "rank"],
+  [/\/v1\/embeddings|\bembeddings? (?:model|requests?)\b|\bis an? embeddings? model\b|\bembed-[\w.-]+\b.*not supported/i, "embed"],
+  [/\/v1\/audio\/transcriptions|\bspeech-to-text\b|\btranscription model\b|\bis an? (?:asr|transcription|stt) model\b/i, "stt"],
+  [/\/v1\/audio\/speech|\btext-to-speech\b|\bis an? (?:tts|speech|audio) model\b|response modalities \(text\) is not supported/i, "audio"],
+  [/\/v1\/images|\bimages? endpoint\b|\bimage generation model\b|\bis an? image model\b|\btext-to-image\b/i, "image"],
+  [/\/v1\/video|\bvideo generation\b|\bis an? video model\b|\btext-to-video\b/i, "video"],
+  [/\bmoderation\b|\btext classification models?\b/i, "mod"],
+  [/\brealtime\b|\breal-time\b|\bwebsocket\b|\bbidirectional streaming\b/i, "live"],
+  [/\bdecision\b|\/v1\/systemone\b|\/v1\/decisions\b/i, "other"],
+]);
+
+/** A modality word named by a provider's non-chat refusal sentence, or null. */
+export function modalityFromMessage(text) {
+  const s = String(text ?? "");
+  if (!s) return null;
+  for (const [re, word] of MSG_HINTS) if (re.test(s)) return word;
+  return null;
+}
+
+/**
+ * THE modality resolver for one route, over every piece of evidence we hold, strongest first:
+ *   1. bench-msg  the probe was refused as non-text (`nontext`) and the refusal names what the model is
+ *   2. bench-ok   the probe answered a chat request with text: the route outputs text (`chat`)
+ *   3. listing / mode / output  the catalog entry (only when the entry is a real catalog match, never the
+ *                 inventory's `["text"]` default); a mixed list that includes text picks the id's non-text
+ *                 hint when there is one (`text-embedding-3` with `[embedding, text]` is `embed`), else `chat`
+ *   4. id         a boundary-anchored hint in the model id (`whisper`, `tts`, `gpt-image-2`, `veo-3`, ...)
+ *   5. bench-msg  a `nontext` probe whose sentence names no kind: `other`
+ * Unknown stays null (`?`).
+ */
+export function resolveOutputModality({
+  id = "",
+  entry = null,
+  capability = null,
+  catalogMatched = true,
+  benchStatus = null,
+  benchMessage = "",
+} = {}) {
+  if (benchStatus === "nontext") {
+    // The provider refused this route as non-chat: it is never `chat`, whatever the catalog claims.
+    const cat = catalogMatched ? outputModalityOf(entry, capability, "nontext") : null;
+    const w = modalityFromMessage(benchMessage) ?? modalityFromId(id) ?? (cat && cat.v !== "other" ? cat.v : null);
+    return { v: w && w !== "chat" ? w : "other", src: "bench-msg" };
+  }
+  if (benchStatus === "ok") return { v: "chat", src: "bench-ok" };
+
+  const hint = modalityFromId(id);
+  if (catalogMatched) {
+    const hit = outputModalityOf(entry, capability, null);
+    if (hit && hit.v !== "chat") return hit;
+    const out = entry?.modalities?.output ?? entry?.capabilities?.outputModalities;
+    const set = new Set((Array.isArray(out) ? out : []).map(norm).filter(Boolean));
+    if (set.size > 1 && set.has("text")) {
+      if (hint && hint !== "chat") return { v: hint, src: "id" };
+      return { v: "chat", src: "output" };
+    }
+    if (hit) {
+      // The catalog says text-only, but the id plainly names a non-text product and nothing answered: trust the id.
+      if (hint && hint !== "chat" && hint !== "ocr" && hint !== "mod") return { v: hint, src: "id" };
+      return hit;
+    }
+  }
+  if (hint) return { v: hint, src: "id" };
   return null;
 }
 

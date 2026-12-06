@@ -13,7 +13,56 @@ import {
   outputModalityOf,
   isTier,
   isExcludedTier,
+  modalityFromId,
+  modalityFromMessage,
+  resolveOutputModality,
 } from "../src/catalog/index.mjs";
+
+test("resolveOutputModality uses bench, catalog, refusal message, and id evidence without false positives", () => {
+  // Id hints: positives and boundary-guarded negatives
+  assert.equal(modalityFromId("whisper-large-v3-turbo"), "stt");
+  assert.equal(modalityFromId("openai/gpt-4o-mini-tts"), "audio");
+  assert.equal(modalityFromId("gpt-image-2"), "image");
+  assert.equal(modalityFromId("google/veo-3"), "video");
+  assert.equal(modalityFromId("embed-english-light-v3.0-image"), "embed");
+  assert.equal(modalityFromId("rerank-v5.0-pro"), "rank");
+  assert.equal(modalityFromId("thinkingmachines/inkling-2-small"), null);
+  assert.equal(modalityFromId("stepaudio-2.5-chat"), null);
+  assert.equal(modalityFromId("gemma-4-26b-a4b-it-musica:free"), null);
+  assert.equal(modalityFromId("openai/gpt-oss-safeguard-20b"), null);
+  assert.equal(modalityFromId("deepseek-v4"), null);
+
+  // Refusal messages
+  assert.equal(modalityFromMessage("This model does not serve chat. POST /v1/audio/speech on this host"), "audio");
+  assert.equal(modalityFromMessage("Model 'x' is an image generation model and does not support /v1/chat/completions"), "image");
+  assert.equal(modalityFromMessage("This model does not serve chat. POST /v1/audio/transcriptions"), "stt");
+
+  // 1. bench ok => chat, even with no catalog entry
+  assert.deepEqual(resolveOutputModality({ id: "mystery-model", catalogMatched: false, benchStatus: "ok" }), { v: "chat", src: "bench-ok" });
+  // 2. nontext refusal names the kind
+  assert.deepEqual(
+    resolveOutputModality({ id: "kira-3", catalogMatched: false, benchStatus: "nontext", benchMessage: "is an image generation model. Use POST /v1/images/generations" }),
+    { v: "image", src: "bench-msg" },
+  );
+  // nontext without a named kind => other
+  assert.deepEqual(resolveOutputModality({ id: "grok-multi-agent", catalogMatched: false, benchStatus: "nontext", benchMessage: "requests are not allowed on chat completions" }), { v: "other", src: "bench-msg" });
+  // a nontext refusal is never chat, even when the catalog says text
+  assert.deepEqual(
+    resolveOutputModality({ id: "grok-4-multi-agent", entry: { capabilities: { outputModalities: ["text"] } }, benchStatus: "nontext", benchMessage: "Multi Agent requests are not allowed on chat completions" }),
+    { v: "other", src: "bench-msg" },
+  );
+  // 3. catalog default ["text"] (no match) is NOT evidence; unknown stays null
+  assert.equal(resolveOutputModality({ id: "mystery-model", entry: { capabilities: { outputModalities: ["text"] } }, catalogMatched: false, benchStatus: "pay" }), null);
+  // matched catalog text => chat; mixed [embedding,text] with embed id => embed
+  assert.deepEqual(resolveOutputModality({ id: "gpt-4o", entry: { capabilities: { outputModalities: ["text"] } }, benchStatus: "pay" }), { v: "chat", src: "output" });
+  assert.deepEqual(resolveOutputModality({ id: "text-embedding-3-large", entry: { capabilities: { outputModalities: ["embedding", "text"] } }, benchStatus: "pay" }), { v: "embed", src: "id" });
+  assert.deepEqual(resolveOutputModality({ id: "gemini-3-pro-image", entry: { capabilities: { outputModalities: ["image", "text"] } }, benchStatus: "pay" }), { v: "image", src: "id" });
+  assert.deepEqual(resolveOutputModality({ id: "deep-research-preview", entry: { capabilities: { outputModalities: ["image", "text"] } } }), { v: "chat", src: "output" });
+  // catalog mode wins over the text list (audio_transcription lists text output)
+  assert.deepEqual(resolveOutputModality({ id: "x", entry: { mode: "audio_transcription", capabilities: { outputModalities: ["text"] } } }), { v: "stt", src: "mode" });
+  // 4. id hint for an unmatched, unprobed model
+  assert.deepEqual(resolveOutputModality({ id: "tts-1-hd", catalogMatched: false, benchStatus: "pay" }), { v: "audio", src: "id" });
+});
 
 const SAMPLE_CATALOG = {
   schemaVersion: 2,

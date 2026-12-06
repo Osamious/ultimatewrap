@@ -18,7 +18,7 @@ import { cmdDiscover } from "./discover.mjs";
 import { cmdBench, cmdFidelity } from "./bench.mjs";
 import { cmdSync, rebuildCanonicalState } from "./sync.mjs";
 
-const MAX_LOG_BYTES = 2 * 1024 * 1024;
+const MAX_LOG_BYTES = 5 * 1024 * 1024;
 
 function createRefreshLogger({ logFile, enabled = true, now = () => new Date() }) {
   if (!enabled || !logFile) return () => {};
@@ -64,7 +64,7 @@ export async function cmdRefresh({ flags, ctx }) {
   const log = createRefreshLogger({ logFile, enabled: !dryRun, now: ctx.now });
 
   const stages = {};
-  const writeProgress = (currentStage, status = "running", finishedAt = null) => {
+  const writeProgress = (currentStage, status = "running", finishedAt = null, stageProgress = null) => {
     if (dryRun) return;
     try {
       writeJsonAtomic(paths.refreshStateFile, {
@@ -73,6 +73,7 @@ export async function cmdRefresh({ flags, ctx }) {
         currentStage,
         startedAt,
         ...(finishedAt ? { finishedAt } : {}),
+        ...(stageProgress ? { stageProgress } : {}),
         dryRun,
         logFile,
         stages,
@@ -103,13 +104,17 @@ export async function cmdRefresh({ flags, ctx }) {
     // 1. Public 3-feed catalog refresh
     writeProgress("catalog", "running");
     if (!flags["skip-catalog"]) {
-      stages.catalog = await refreshCatalog({
+      const catRes = await refreshCatalog({
         destFile: paths.catalogModelsFile,
         sources: cfg.catalog.sources,
         fetchImpl: ctx.fetchImpl,
         now: ctx.now,
       });
-      log(`stage catalog: ${stages.catalog.ok !== false ? "ok" : "failed"} (${stages.catalog.modelsCount ?? stages.catalog.count ?? 0} model(s))`);
+      const { catalog: _omitCatalog, ...catSummary } = catRes ?? {};
+      stages.catalog = catSummary;
+      log(
+        `stage catalog: ${stages.catalog.ok !== false ? "ok" : "failed"} (${stages.catalog.modelCount ?? stages.catalog.modelsCount ?? stages.catalog.count ?? 0} model(s))`,
+      );
     } else {
       stages.catalog = { skipped: true };
       log("stage catalog: skipped");
@@ -128,14 +133,20 @@ export async function cmdRefresh({ flags, ctx }) {
 
     // Build intermediate inventory so bench/fidelity see newly discovered models
     writeProgress("inventory", "running");
-    rebuildCanonicalState(ctx, { dryRun });
+    await rebuildCanonicalState(ctx, { dryRun });
 
     // 3. Bench sweep
     writeProgress("bench", "running");
     if (!flags["skip-bench"]) {
-      const bench = await cmdBench({ flags, ctx, excludeKeyIds: excludedKeyIds });
+      const bench = await cmdBench({
+        flags,
+        ctx,
+        excludeKeyIds: excludedKeyIds,
+        log,
+        onProgress: (progress) => writeProgress("bench", "running", null, progress),
+      });
       stages.bench = { ok: bench.exitCode === 0, ...bench.data };
-      log(`stage bench: ${stages.bench.ok ? "ok" : "failed"} (transport=${stages.bench.transport ?? "?"}, probed=${stages.bench.probed ?? 0}${stages.bench.excludedRows ? `, excluded=${stages.bench.excludedRows}` : ""}, spent=$${stages.bench.totalSpentUsd ?? 0})`);
+      log(`stage bench: ${stages.bench.ok ? "ok" : "failed"} (transport=${stages.bench.transport ?? "?"}, probed=${stages.bench.probed ?? 0}${stages.bench.reused ? `, reused=${stages.bench.reused}` : ""}${stages.bench.skipped ? `, skipped=${stages.bench.skipped}` : ""}${stages.bench.excludedRows ? `, excluded=${stages.bench.excludedRows}` : ""}, spent=$${stages.bench.totalSpentUsd ?? 0})`);
     } else {
       stages.bench = { skipped: true };
       log("stage bench: skipped");
@@ -144,9 +155,15 @@ export async function cmdRefresh({ flags, ctx }) {
     // 4. Tool fidelity probe
     writeProgress("fidelity", "running");
     if (!flags["skip-fidelity"]) {
-      const fid = await cmdFidelity({ flags, ctx, excludeKeyIds: excludedKeyIds });
+      const fid = await cmdFidelity({
+        flags,
+        ctx,
+        excludeKeyIds: excludedKeyIds,
+        log,
+        onProgress: (progress) => writeProgress("fidelity", "running", null, progress),
+      });
       stages.fidelity = { ok: fid.exitCode === 0, ...fid.data };
-      log(`stage fidelity: ${stages.fidelity.ok ? "ok" : "failed"} (probed=${stages.fidelity.probed ?? 0}, passed=${stages.fidelity.passed ?? 0}${stages.fidelity.excludedRows ? `, excluded=${stages.fidelity.excludedRows}` : ""})`);
+      log(`stage fidelity: ${stages.fidelity.ok ? "ok" : "failed"} (probed=${stages.fidelity.probed ?? 0}, passed=${stages.fidelity.passed ?? 0}${stages.fidelity.failed ? `, failed=${stages.fidelity.failed}` : ""}${stages.fidelity.excludedRows ? `, excluded=${stages.fidelity.excludedRows}` : ""})`);
     } else {
       stages.fidelity = { skipped: true };
       log("stage fidelity: skipped");

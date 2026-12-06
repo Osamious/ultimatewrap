@@ -6,7 +6,7 @@
 import { freeScopeOf, isExcludedTier, isProvenanceVerified } from "../catalog/tiers.mjs";
 
 /** Pool aliases whose underlying model changes dynamically (neither lend nor borrow context). */
-export const POOL_ALIAS_RE = /(^|\/)(auto|router|default|free)$/i;
+export const POOL_ALIAS_RE = /(^|\/)(auto|router|default|free|copilot-fusion)$/i;
 
 /** Free tag delimited by `:`, `/`, `_`, `.`, `-` or string boundaries on the bare model id. */
 export const FREE_TAG = /(^|[:/_.-])free($|[:/_.-])/i;
@@ -265,6 +265,7 @@ export function runPolicyFunnel(
     refusalRemoved: 0,
     nonAgent: 0,
     excludedTier: 0,
+    manualOnly: 0,
     unhealthyExcluded: 0,
     toolsExcluded: 0,
     scopeExcluded: 0,
@@ -285,6 +286,15 @@ export function runPolicyFunnel(
     if (isExcludedTier(rec.keyTier)) {
       counts.excludedTier += 1;
       dropped.set(selector, "excluded-tier");
+      continue;
+    }
+    // Manual-pick-only provider (providers.json `autoRoute: false`, an owner decision): never
+    // auto-routed -- no subagent allowlist/default, no failover candidate, no default model.
+    // Unconditional, like an excluded tier: an `allow` pin does not override it. The provider
+    // stays listed and pickable in every model menu; only automatic selection skips it.
+    if (rec.autoRoute === false) {
+      counts.manualOnly += 1;
+      dropped.set(selector, "manual-only");
       continue;
     }
     if (!isChatRecord(rec)) {

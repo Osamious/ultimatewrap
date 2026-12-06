@@ -24,6 +24,16 @@ import { summarizeProviderHealth, summarizeModelHealth } from "../health/store.m
 
 export const INVENTORY_SCHEMA = 1;
 
+/**
+ * The provider listing's OWN chat declaration for one model: `true`/`false` when its
+ * `/models` entry carries a boolean `completion_chat` (Mistral `capabilities.completion_chat`,
+ * the Vibe catalog's `capabilities.completion_chat`), else `null` (the listing says nothing).
+ */
+export function listedChatOf(capability) {
+  if (!capability || typeof capability !== "object" || Array.isArray(capability)) return null;
+  return typeof capability.completion_chat === "boolean" ? capability.completion_chat : null;
+}
+
 function resolveProviderModelList(providerName, profile, discoveredDoc, catalogIndex) {
   const discEntry = discoveredDoc?.providers?.[providerName];
   if (discEntry) {
@@ -75,6 +85,7 @@ export function buildInventory({
   fidelityStore = null,
   healthStore = null,
   scheduleExcludedKeys = null,
+  extraModels = null,
   now = () => new Date(),
 } = {}) {
   const nowDate = now();
@@ -101,6 +112,18 @@ export function buildInventory({
     const catalogProvider = profile.catalogAs ?? providerName;
     const health = summarizeProviderHealth(healthStore, providerName, { nowMs });
     const rawModels = resolveProviderModelList(providerName, profile, discovered, catalog);
+    // Models the provider SERVES but does not LIST (catalog/extra-models.json): appended, never duplicated.
+    const extras = Array.isArray(extraModels?.providers?.[providerName]) ? extraModels.providers[providerName] : [];
+    if (extras.length) {
+      const have = new Set(rawModels.map((m) => m.id));
+      const { kept } = admitRemoteModels(providerName, extras.map((e) => e.id), { warn: false });
+      const ok = new Set(kept);
+      for (const e of extras) {
+        if (!ok.has(e.id) || have.has(e.id)) continue;
+        have.add(e.id);
+        rawModels.push({ id: e.id, _discovered: false, _vouched: true, _extra: e.source ?? "manual" });
+      }
+    }
 
     let count = 0;
     for (const raw of rawModels) {
@@ -148,10 +171,10 @@ export function buildInventory({
         Array.isArray(catEntry?.capabilities?.inputModalities) && catEntry.capabilities.inputModalities.length > 0
           ? catEntry.capabilities.inputModalities
           : ["text"];
-      const outputModalities =
-        Array.isArray(catEntry?.capabilities?.outputModalities) && catEntry.capabilities.outputModalities.length > 0
-          ? catEntry.capabilities.outputModalities
-          : ["text"];
+      const hasCatalogOutput =
+        Array.isArray(catEntry?.capabilities?.outputModalities) && catEntry.capabilities.outputModalities.length > 0;
+      const outputModalities = hasCatalogOutput ? catEntry.capabilities.outputModalities : ["text"];
+      const listedChat = listedChatOf(raw.capability ?? raw.capabilities);
 
       models.push({
         provider: providerName,
@@ -161,6 +184,9 @@ export function buildInventory({
         keyTier: keyEntry.tier ?? "paid",
         credentialTarget: credTarget,
         weeklyRefresh,
+        // providers.json `autoRoute: false` = manual-pick-only: excluded from every automatic
+        // selection (policy funnel), still listed and pickable. Absent = true (auto-routable).
+        autoRoute: profile.autoRoute !== false,
         baseUrl: profile.baseUrl,
         wire,
         extraHeaders: profile.extraHeaders ?? null,
@@ -184,6 +210,11 @@ export function buildInventory({
           vision: Boolean(catEntry?.capabilities?.vision || inputModalities.includes("image")),
           inputModalities,
           outputModalities,
+          // `default`: no catalog entry said anything, `outputModalities` is the ["text"] fallback (NOT evidence).
+          outputModalitiesSource: hasCatalogOutput ? "catalog" : "default",
+          ...(typeof catEntry?.mode === "string" && catEntry.mode ? { mode: catEntry.mode } : {}),
+          // The provider's own listing declared chat support (true/false); absent = it said nothing.
+          ...(listedChat !== null ? { listedChat } : {}),
         },
         pricing: {
           free: isFree,
@@ -217,6 +248,7 @@ export function buildInventory({
         },
         provenance: {
           discovered: Boolean(raw._discovered),
+          ...(raw._extra ? { extra: raw._extra } : {}),
           catalogId: catEntry?.id ?? null,
           catalogSources: Array.isArray(catEntry?.sources) ? catEntry.sources : [],
         },

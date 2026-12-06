@@ -42,6 +42,12 @@ const VALUE_FLAGS = new Set([
   "bench-transport",
   "key",
   "log-file",
+  "progress-every",
+  "progress-ms",
+  "ttl",
+  "rate-wait-ms",
+  "status",
+  "model",
 ]);
 
 const REPEATABLE_FLAGS = new Set(["profile-dir", "key"]);

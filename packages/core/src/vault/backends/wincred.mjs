@@ -109,6 +109,12 @@ function defaultRunner(cmd, args, opts) {
   return spawnSync(cmd, args, opts);
 }
 
+function isTimeoutError(err) {
+  if (!err) return false;
+  if (err.code === "ETIMEDOUT") return true;
+  return /\bETIMEDOUT\b/i.test(String(err.message ?? ""));
+}
+
 /**
  * Create a Windows Credential Manager backend (`wincred` or `wsl-wincred`).
  */
@@ -116,28 +122,39 @@ export function createWinCredBackend({
   name = "wincred",
   command = name === "wsl-wincred" ? "powershell.exe" : "powershell",
   runCommand = defaultRunner,
-  timeoutMs = 15_000,
+  timeoutMs = 30_000,
+  maxRetries = 1,
 } = {}) {
+  const attempts = Math.max(1, 1 + (Number.isInteger(maxRetries) && maxRetries >= 0 ? maxRetries : 1));
+
   function invoke(payload) {
-    const res = runCommand(
-      command,
-      ["-NoProfile", "-NonInteractive", "-Command", CRED_PINVOKE],
-      {
-        input: JSON.stringify(payload),
-        encoding: "utf8",
-        timeout: timeoutMs,
-        windowsHide: true,
-      },
-    );
-    if (res.error) {
-      throw new Error(`${name} backend failed to invoke ${command}: ${res.error.message}`);
+    let lastError = null;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const res = runCommand(
+        command,
+        ["-NoProfile", "-NonInteractive", "-Command", CRED_PINVOKE],
+        {
+          input: JSON.stringify(payload),
+          encoding: "utf8",
+          timeout: timeoutMs,
+          windowsHide: true,
+        },
+      );
+      if (res.error) {
+        lastError = res.error;
+        if (attempt < attempts && isTimeoutError(res.error)) {
+          continue;
+        }
+        throw new Error(`${name} backend failed to invoke ${command}: ${res.error.message}`);
+      }
+      if (res.status !== 0) {
+        throw new Error(`${name} backend exited with status ${res.status}`);
+      }
+      const out = String(res.stdout ?? "").trim();
+      if (!out) return {};
+      return JSON.parse(out);
     }
-    if (res.status !== 0) {
-      throw new Error(`${name} backend exited with status ${res.status}`);
-    }
-    const out = String(res.stdout ?? "").trim();
-    if (!out) return {};
-    return JSON.parse(out);
+    throw new Error(`${name} backend failed to invoke ${command}: ${lastError?.message ?? "unknown error"}`);
   }
 
   return {

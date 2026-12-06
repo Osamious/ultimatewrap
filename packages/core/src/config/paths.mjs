@@ -63,6 +63,7 @@ export function uwPaths(uwHome = resolveUwHome()) {
     catalogDir: path.join(root, "catalog"),
     catalogModelsFile: path.join(root, "catalog", "models.json"),
     inventoryFile: path.join(root, "catalog", "inventory.json"),
+    extraModelsFile: path.join(root, "catalog", "extra-models.json"),
     stateDir: path.join(root, "state"),
     discoveredFile: path.join(root, "state", "discovered.json"),
     benchFile: path.join(root, "state", "bench.json"),

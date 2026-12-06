@@ -52,6 +52,9 @@ export {
   outputKindOf,
   outputModalityOf,
   modalityWord,
+  modalityFromId,
+  modalityFromMessage,
+  resolveOutputModality,
 } from "./modality.mjs";
 
 export {

@@ -167,3 +167,53 @@ export function createVaultBackend(opts = {}) {
       throw new Error(`Unsupported vault backend: ${name}`);
   }
 }
+
+/**
+ * Create a lazy, cached credential lookup function backed by a single `batchGet`
+ * prefetch across `candidateTargets` (falling back to `.get()` when a backend
+ * lacks `batchGet` or when a target outside `candidateTargets` is requested).
+ *
+ * Security: credentials live only in the closure's ephemeral Map for the lifetime
+ * of the calling operation and are never serialized or logged.
+ */
+export function createCredentialLookup(getBackend, candidateTargets = []) {
+  const uniqueTargets = Array.from(
+    new Set(Array.from(candidateTargets ?? [], (t) => String(t ?? "").trim()).filter(Boolean)),
+  );
+  let cache = null;
+
+  function ensurePrefetched() {
+    if (cache !== null) return cache;
+    const next = new Map();
+    if (uniqueTargets.length > 0) {
+      const backend = typeof getBackend === "function" ? getBackend() : getBackend;
+      if (typeof backend?.batchGet === "function") {
+        const map = backend.batchGet(uniqueTargets) ?? {};
+        for (const target of uniqueTargets) {
+          const present =
+            Object.prototype.hasOwnProperty.call(map, target) &&
+            map[target] !== undefined &&
+            map[target] !== null;
+          next.set(target, present ? String(map[target]) : null);
+        }
+      } else if (typeof backend?.get === "function") {
+        for (const target of uniqueTargets) {
+          next.set(target, backend.get(target));
+        }
+      }
+    }
+    cache = next;
+    return cache;
+  }
+
+  return function lookupCredential(target) {
+    const key = String(target ?? "").trim();
+    if (!key) return null;
+    const map = ensurePrefetched();
+    if (map.has(key)) return map.get(key);
+    const backend = typeof getBackend === "function" ? getBackend() : getBackend;
+    const val = typeof backend?.get === "function" ? backend.get(key) : null;
+    map.set(key, val);
+    return val;
+  };
+}
