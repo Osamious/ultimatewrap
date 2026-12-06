@@ -40,9 +40,11 @@ const VALUE_FLAGS = new Set([
   "to-uw-home",
   "to-vault-dir",
   "bench-transport",
+  "key",
+  "log-file",
 ]);
 
-const REPEATABLE_FLAGS = new Set(["profile-dir"]);
+const REPEATABLE_FLAGS = new Set(["profile-dir", "key"]);
 
 function setFlag(flags, key, value) {
   if (REPEATABLE_FLAGS.has(key) && Object.hasOwn(flags, key)) {

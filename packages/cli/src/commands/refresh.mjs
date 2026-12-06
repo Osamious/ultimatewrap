@@ -87,8 +87,12 @@ export async function cmdRefresh({ flags, ctx }) {
     writeProgress("init", "running");
 
     const cfg = loadConfig(ctx.uwHome);
+    const excludedKeyIds = flags["include-excluded"] ? [] : (cfg.schedule?.excludedKeys ?? []);
+    if (excludedKeyIds.length > 0) {
+      log(`schedule exclusions: skipping ${excludedKeyIds.length} key(s): ${excludedKeyIds.join(", ")}`);
+    }
     const extHost = await loadExtensions({ uwHome: ctx.uwHome, config: cfg });
-    const hookCtx = { uwHome: ctx.uwHome, config: cfg, dryRun };
+    const hookCtx = { uwHome: ctx.uwHome, config: cfg, dryRun, excludedKeyIds };
 
     writeProgress("beforeRefresh", "running");
     const preHook = await runHook(extHost, "beforeRefresh", hookCtx);
@@ -114,9 +118,9 @@ export async function cmdRefresh({ flags, ctx }) {
     // 2. Direct provider discovery
     writeProgress("discover", "running");
     if (!flags["skip-discover"]) {
-      const disc = await cmdDiscover({ flags, ctx });
+      const disc = await cmdDiscover({ flags, ctx, excludeKeyIds: excludedKeyIds });
       stages.discover = { ok: disc.exitCode === 0, ...disc.data };
-      log(`stage discover: ${stages.discover.ok ? "ok" : "failed"} (${Object.keys(stages.discover.providers ?? {}).length} provider(s))`);
+      log(`stage discover: ${stages.discover.ok ? "ok" : "failed"} (${Object.keys(stages.discover.providers ?? {}).length} provider(s)${stages.discover.excludedProviders?.length ? `, excluded=${stages.discover.excludedProviders.length}` : ""})`);
     } else {
       stages.discover = { skipped: true };
       log("stage discover: skipped");
@@ -129,9 +133,9 @@ export async function cmdRefresh({ flags, ctx }) {
     // 3. Bench sweep
     writeProgress("bench", "running");
     if (!flags["skip-bench"]) {
-      const bench = await cmdBench({ flags, ctx });
+      const bench = await cmdBench({ flags, ctx, excludeKeyIds: excludedKeyIds });
       stages.bench = { ok: bench.exitCode === 0, ...bench.data };
-      log(`stage bench: ${stages.bench.ok ? "ok" : "failed"} (transport=${stages.bench.transport ?? "?"}, probed=${stages.bench.probed ?? 0}, spent=$${stages.bench.totalSpentUsd ?? 0})`);
+      log(`stage bench: ${stages.bench.ok ? "ok" : "failed"} (transport=${stages.bench.transport ?? "?"}, probed=${stages.bench.probed ?? 0}${stages.bench.excludedRows ? `, excluded=${stages.bench.excludedRows}` : ""}, spent=$${stages.bench.totalSpentUsd ?? 0})`);
     } else {
       stages.bench = { skipped: true };
       log("stage bench: skipped");
@@ -140,9 +144,9 @@ export async function cmdRefresh({ flags, ctx }) {
     // 4. Tool fidelity probe
     writeProgress("fidelity", "running");
     if (!flags["skip-fidelity"]) {
-      const fid = await cmdFidelity({ flags, ctx });
+      const fid = await cmdFidelity({ flags, ctx, excludeKeyIds: excludedKeyIds });
       stages.fidelity = { ok: fid.exitCode === 0, ...fid.data };
-      log(`stage fidelity: ${stages.fidelity.ok ? "ok" : "failed"} (probed=${stages.fidelity.probed ?? 0}, passed=${stages.fidelity.passed ?? 0})`);
+      log(`stage fidelity: ${stages.fidelity.ok ? "ok" : "failed"} (probed=${stages.fidelity.probed ?? 0}, passed=${stages.fidelity.passed ?? 0}${stages.fidelity.excludedRows ? `, excluded=${stages.fidelity.excludedRows}` : ""})`);
     } else {
       stages.fidelity = { skipped: true };
       log("stage fidelity: skipped");
@@ -168,6 +172,7 @@ export async function cmdRefresh({ flags, ctx }) {
       startedAt,
       finishedAt,
       dryRun,
+      excludedKeys: excludedKeyIds,
       logFile: dryRun ? null : logFile,
       stages,
     };

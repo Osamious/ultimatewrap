@@ -326,7 +326,10 @@ export function runPolicyFunnel(
         tag1m: false,
         pin: num(rec?.pricing?.inputPerMillion),
         pout: num(rec?.pricing?.outputPerMillion),
-        badgeFree: rec?.pricing?.free === true || rec?.pricing?.badge === "FREE",
+        badgeFree:
+          rec?.pricing?.free === true ||
+          rec?.pricing?.badge === "FREE" ||
+          rec?.pricing?.badge === "FREE?",
         toolTier: resolveToolTier(rec),
         benchStatus: rec?.bench?.primary?.status ?? rec?.bench?.status ?? null,
         ttftMs: num(rec?.health?.ttftMs ?? rec?.bench?.primary?.ttftMs ?? rec?.bench?.ttftMs),

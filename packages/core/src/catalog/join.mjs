@@ -224,6 +224,52 @@ export function inferPricingTier(entry, providerName = null) {
   return hasPricedOffer(entry) ? "free" : "unknown";
 }
 
+const FREE_SUFFIX_RE = /(?:^|[:\-/])free$/i;
+
+/**
+ * Whether a model ID carries an explicit `:free`, `-free`, `/free`, or bare `free` tail
+ * (ignoring any trailing `[1m]` context suffix).
+ */
+export function isFreeSuffixed(id) {
+  if (typeof id !== "string") return false;
+  return FREE_SUFFIX_RE.test(id.replace(/\[1m\]$/i, ""));
+}
+
+/**
+ * Whether a catalog entry produces text output (or declares no output modalities).
+ * Non-text models (audio/image/embedding billed per unit) are never token-free.
+ */
+export function isTextOutput(entry) {
+  const out = entry?.capabilities?.outputModalities ?? entry?.modalities?.output;
+  return !Array.isArray(out) || out.length === 0 || out.includes("text");
+}
+
+/**
+ * Compute the per-model pricing badge from catalog evidence and provider-vouched ID tails.
+ * Returns one of the closed vocabulary values: `"FREE" | "FREE?" | "PLAN" | "PAID" | ""`.
+ *
+ * Provider vault key tier (`keyTier === "free"`) is intentionally NOT an input: it describes
+ * an account's free-tier pool for policy routing, not whether an individual model is priced $0.
+ */
+export function badgeOf(
+  entry,
+  { cadence = "", planCovered = false, providerName = null, id = "", vouched = false } = {},
+) {
+  if (planCovered) return "PLAN";
+  const p = priceOf(entry, providerName);
+  if (!p) {
+    return isFreeSuffixed(id) && isTextOutput(entry) && vouched ? "FREE?" : "";
+  }
+  if (p.in === 0 && p.out === 0) {
+    if (!isTextOutput(entry)) return "";
+    if (!hasPricedOffer(entry)) return isFreeSuffixed(id) ? "FREE?" : "";
+    if (cadence === "recurring") return "FREE";
+    if (cadence === "one-time" || cadence === "none") return "";
+    return "FREE?";
+  }
+  return "PAID";
+}
+
 /**
  * Whether `limits.contextTokens` for this row is an OpenRouter multi-backend aggregate
  * "top provider" claim rather than a per-backend guarantee. Scoped strictly to

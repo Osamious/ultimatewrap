@@ -231,6 +231,7 @@ export function buildCatalogExport({
       wire,
       baseUrl: m.baseUrl,
       credentialTarget: m.credentialTarget,
+      weeklyRefresh: m.weeklyRefresh !== false,
       extraHeaders: m.extraHeaders ?? null,
       extraBody: m.extraBody ?? null,
       thinkingFormat: m.thinkingFormat ?? null,

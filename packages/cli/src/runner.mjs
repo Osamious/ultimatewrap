@@ -61,7 +61,7 @@ export function formatHelp(installedAdapters = []) {
     "  refresh     Run full lock-protected catalog -> discover -> bench -> sync pipeline",
     "  status      Show config, vault, catalog, health, and extension status",
     "  doctor      Run core, extension, and enabled adapter diagnostics (alias: uwdoctor)",
-    "  schedule    Manage weekly refresh schedule (show | enable | disable | render)",
+    "  schedule    Manage weekly refresh schedule (show | enable | disable | keys | add | remove | render)",
     "  migrate     Migrate legacy ~/.uw + ~/.llmkeys schemas (supports parallel staging)",
     "",
     "Doctor / Sync options:",

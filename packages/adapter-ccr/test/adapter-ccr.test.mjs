@@ -47,6 +47,23 @@ function sampleInventory() {
       openai: { id: "openai.paid", provider: "openai", tier: "paid" },
       groq: { id: "groq.free", provider: "groq", tier: "free" },
     },
+    catalog: {
+      schemaVersion: 2,
+      models: [
+        {
+          id: "groq/llama-3.3-70b",
+          provider: "groq",
+          model: "llama-3.3-70b",
+          capabilities: { outputModalities: ["text"] },
+          pricing: {
+            offers: [
+              { provider: "groq", inputPerMillion: 0, outputPerMillion: 0 },
+              { provider: "openai", inputPerMillion: 0.59, outputPerMillion: 0.79 },
+            ],
+          },
+        },
+      ],
+    },
     discovered: {
       schemaVersion: 1,
       providers: {

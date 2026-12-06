@@ -5,6 +5,9 @@ import {
   joinCatalogEntry,
   priceOf,
   inferPricingTier,
+  isFreeSuffixed,
+  isTextOutput,
+  badgeOf,
   resolvedContextTokens,
   admitRemoteModels,
   outputModalityOf,
@@ -77,4 +80,58 @@ test("denylist, modality, and tier helpers enforce invariants", () => {
   assert.equal(isExcludedTier("management"), true);
   assert.equal(isExcludedTier("paid"), false);
   assert.equal(typeof outputModalityOf, "function");
+});
+
+test("badgeOf, isFreeSuffixed, and isTextOutput enforce G1/G2 guards and never invent FREE badges", () => {
+  const idx = buildJoinIndex(SAMPLE_CATALOG);
+  const contrasted = joinCatalogEntry(idx, "openai", "gpt-4o-mini");
+  const uncontrastedZero = joinCatalogEntry(idx, "openrouter", "meta-llama/llama-3.3-70b-instruct");
+
+  // Suffix matching (end-anchored, strips [1m])
+  assert.equal(isFreeSuffixed("deepseek/r1:free"), true);
+  assert.equal(isFreeSuffixed("exo-free[1m]"), true);
+  assert.equal(isFreeSuffixed("orcarouter/free"), true);
+  assert.equal(isFreeSuffixed("free"), true);
+  assert.equal(isFreeSuffixed("freeway-7b"), false);
+  assert.equal(isFreeSuffixed("free-voice"), false);
+
+  // Paid offer vs contrasted 0/0 offer with cadence variants
+  assert.equal(badgeOf(contrasted, { providerName: "openai", id: "gpt-4o-mini" }), "PAID");
+  assert.equal(badgeOf(contrasted, { providerName: "openrouter", id: "gpt-4o-mini" }), "FREE?");
+  assert.equal(
+    badgeOf(contrasted, { providerName: "openrouter", id: "gpt-4o-mini", cadence: "recurring" }),
+    "FREE",
+  );
+  assert.equal(
+    badgeOf(contrasted, { providerName: "openrouter", id: "gpt-4o-mini", cadence: "one-time" }),
+    "",
+  );
+
+  // Guard G2: uncontrasted 0/0 stays blank unless free-suffixed
+  assert.equal(badgeOf(uncontrastedZero, { providerName: "openrouter", id: "meta-llama/llama-3.3-70b-instruct" }), "");
+  assert.equal(
+    badgeOf(uncontrastedZero, { providerName: "openrouter", id: "meta-llama/llama-3.3-70b-instruct:free" }),
+    "FREE?",
+  );
+
+  // Guard G1: non-text output modality is never token-free
+  const audioEntry = {
+    capabilities: { outputModalities: ["audio"] },
+    pricing: {
+      offers: [
+        { provider: "openai", inputPerMillion: 1, outputPerMillion: 2 },
+        { provider: "openrouter", inputPerMillion: 0, outputPerMillion: 0 },
+      ],
+    },
+  };
+  assert.equal(isTextOutput(audioEntry), false);
+  assert.equal(badgeOf(audioEntry, { providerName: "openrouter", id: "s1-free", vouched: true }), "");
+
+  // No host price: free suffix requires vouched provenance
+  assert.equal(badgeOf(null, { providerName: "acme", id: "model:free", vouched: true }), "FREE?");
+  assert.equal(badgeOf(null, { providerName: "acme", id: "model:free", vouched: false }), "");
+  assert.equal(badgeOf(null, { providerName: "acme", id: "model", vouched: true }), "");
+
+  // Subscription plan coverage
+  assert.equal(badgeOf(contrasted, { providerName: "openai", id: "gpt-4o-mini", planCovered: true }), "PLAN");
 });

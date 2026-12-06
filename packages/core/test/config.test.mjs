@@ -11,6 +11,7 @@ import {
   resolvePrimaryTransport,
   loadConfig,
   saveConfig,
+  isKeyScheduledForRefresh,
   resolveUwHome,
   resolveVaultDir,
   uwPaths,
@@ -28,7 +29,13 @@ test("defaultConfig validates cleanly and loadConfig/saveConfig round-trip", () 
       ...defaultConfig(),
       adapters: ["dsh", "ccr"],
       vault: { backend: "file-enc", dir: "/tmp/vault" },
-      schedule: { enabled: true, dayOfWeek: "monday", hour: 4, minute: 30 },
+      schedule: {
+        enabled: true,
+        dayOfWeek: "monday",
+        hour: 4,
+        minute: 30,
+        excludedKeys: ["LLMKEY:alpha.paid", "beta.free", "alpha.paid"],
+      },
       dsh: {
         profileDirs: ["/tmp/p1", "/tmp/p2", "/tmp/p1"],
         policy: { mode: "dynamic", source: "all-providers", ctx: "256k" },
@@ -39,6 +46,10 @@ test("defaultConfig validates cleanly and loadConfig/saveConfig round-trip", () 
     assert.deepEqual(reloaded.adapters, ["dsh", "ccr"]);
     assert.equal(reloaded.vault.backend, "file-enc");
     assert.equal(reloaded.schedule.dayOfWeek, "monday");
+    assert.deepEqual(reloaded.schedule.excludedKeys, ["alpha.paid", "beta.free"]);
+    assert.equal(isKeyScheduledForRefresh(reloaded.schedule, "alpha.paid"), false);
+    assert.equal(isKeyScheduledForRefresh(reloaded.schedule, "LLMKEY:alpha.paid"), false);
+    assert.equal(isKeyScheduledForRefresh(reloaded.schedule, "gamma.free"), true);
     assert.deepEqual(reloaded.dsh.profileDirs, ["/tmp/p1", "/tmp/p2"]);
     assert.equal(reloaded.dsh.policy.mode, "dynamic");
     assert.equal(reloaded.dsh.policy.ctx, "256k");
@@ -53,6 +64,8 @@ test("validateConfig rejects unknown adapters, bad schema versions, and invalid 
   assert.throws(() => validateConfig({ schemaVersion: 1, adapters: ["dsh", "dsh"] }), ConfigError);
   assert.throws(() => validateConfig({ schemaVersion: 1, vault: { backend: "bogus" } }), ConfigError);
   assert.throws(() => validateConfig({ schemaVersion: 1, schedule: { hour: 25 } }), ConfigError);
+  assert.throws(() => validateConfig({ schemaVersion: 1, schedule: { excludedKeys: "not-an-array" } }), ConfigError);
+  assert.throws(() => validateConfig({ schemaVersion: 1, schedule: { excludedKeys: [""] } }), ConfigError);
   assert.throws(() => validateConfig({ schemaVersion: 1, dsh: { profileDirs: [""] } }), ConfigError);
   assert.throws(() => validateConfig({ schemaVersion: 1, dsh: { policy: { mode: "bogus" } } }), ConfigError);
   assert.throws(() => validateConfig({ schemaVersion: 1, dsh: "bad" }), ConfigError);

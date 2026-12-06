@@ -474,3 +474,114 @@ test("uw policy manages per-harness dsh/ccr policies, presets, and renders the r
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("uw schedule add/remove/keys manages per-key weekly refresh and uw refresh skips excluded keys without dropping cached models", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "uw-cli-sched-keys-"));
+  try {
+    const uwHome = path.join(tmp, "uw");
+    const vaultDir = path.join(tmp, "vault");
+    const backend = createFileEncBackend({ vaultDir, passphrase: "pw" });
+    const env = { KEY_ALPHA: "tok-alpha", KEY_BETA: "tok-beta" };
+
+    await runCli(["init", "--adapters", "dsh", "--backend", "file-enc"], { uwHome, vaultDir, backend, env });
+    await runCli(
+      ["provider", "add", "--name", "alpha", "--base-url", "https://alpha.example.test/v1", "--wire", "openai-completions"],
+      { uwHome, vaultDir, backend, env },
+    );
+    await runCli(
+      ["provider", "add", "--name", "beta", "--base-url", "https://beta.example.test/v1", "--wire", "openai-completions"],
+      { uwHome, vaultDir, backend, env },
+    );
+    await runCli(
+      ["key", "add", "--provider", "alpha", "--id", "personal.alpha.free", "--tier", "free", "--secret-env", "KEY_ALPHA"],
+      { uwHome, vaultDir, backend, env },
+    );
+    await runCli(
+      ["key", "add", "--provider", "beta", "--id", "personal.beta.paid", "--tier", "paid", "--secret-env", "KEY_BETA"],
+      { uwHome, vaultDir, backend, env },
+    );
+
+    // Seed discovered.json with both providers so we can prove exclusion preserves cached models
+    const paths = uwPaths(uwHome);
+    fs.mkdirSync(paths.stateDir, { recursive: true });
+    fs.writeFileSync(
+      paths.discoveredFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        generatedAt: "2026-12-01T00:00:00.000Z",
+        providers: {
+          alpha: { provider: "alpha", outcome: "ok", models: [{ id: "alpha-1" }] },
+          beta: { provider: "beta", outcome: "ok", models: [{ id: "beta-1" }] },
+        },
+      }),
+    );
+
+    // Initially all keys are Enabled
+    const keys0 = await runCli(["schedule", "keys", "--json"], { uwHome, vaultDir, backend, env });
+    assert.equal(keys0.exitCode, 0);
+    assert.equal(keys0.data.enabledCount, 2);
+    assert.equal(keys0.data.disabledCount, 0);
+
+    // Remove beta by provider name -> resolves to personal.beta.paid
+    const rm1 = await runCli(["schedule", "remove", "beta", "--json"], { uwHome, vaultDir, backend, env });
+    assert.equal(rm1.exitCode, 0);
+    assert.deepEqual(rm1.data.excludedKeys, ["personal.beta.paid"]);
+
+    // Unknown key fails cleanly
+    const bad = await runCli(["schedule", "remove", "does-not-exist", "--json"], { uwHome, vaultDir, backend, env });
+    assert.equal(bad.exitCode, 1);
+
+    // Keys list reflects Enabled / Disabled
+    const keys1 = await runCli(["schedule", "keys", "--json"], { uwHome, vaultDir, backend, env });
+    assert.equal(keys1.data.enabledCount, 1);
+    assert.equal(keys1.data.disabledCount, 1);
+    assert.equal(keys1.data.keys.find((k) => k.id === "personal.alpha.free").weeklyRefresh, true);
+    assert.equal(keys1.data.keys.find((k) => k.id === "personal.beta.paid").weeklyRefresh, false);
+    assert.ok(keys1.text.includes("Enabled"));
+    assert.ok(keys1.text.includes("Disabled"));
+
+    // Run `uw refresh` (discover + sync; skip catalog/bench/fidelity) with a spy fetchImpl
+    const fetchedUrls = [];
+    const fetchImpl = async (url) => {
+      fetchedUrls.push(String(url));
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        text: async () => JSON.stringify({ data: [{ id: "alpha-1" }, { id: "alpha-2" }] }),
+      };
+    };
+    const ref = await runCli(
+      ["refresh", "--skip-catalog", "--skip-bench", "--skip-fidelity", "--json"],
+      { uwHome, vaultDir, backend, env, fetchImpl },
+    );
+    assert.equal(ref.exitCode, 0);
+    assert.deepEqual(ref.data.excludedKeys, ["personal.beta.paid"]);
+    assert.ok(fetchedUrls.some((u) => u.includes("alpha.example.test")), "alpha should be discovered");
+    assert.ok(!fetchedUrls.some((u) => u.includes("beta.example.test")), "excluded beta must not be hit");
+
+    // Excluded beta keeps its previously discovered model and is marked weeklyRefresh: false in catalog-export.json
+    const exp = JSON.parse(fs.readFileSync(path.join(paths.stateDir, "catalog-export.json"), "utf8"));
+    const alphaRecs = exp.records.filter((r) => r.provider === "alpha");
+    const betaRecs = exp.records.filter((r) => r.provider === "beta");
+    assert.equal(alphaRecs.length, 2);
+    assert.equal(alphaRecs[0].weeklyRefresh, true);
+    assert.equal(betaRecs.length, 1, "excluded provider preserves cached discovered models");
+    assert.equal(betaRecs[0].weeklyRefresh, false);
+
+    // Add beta back by key id -> excludedKeys becomes empty
+    const add1 = await runCli(["schedule", "add", "personal.beta.paid", "--json"], { uwHome, vaultDir, backend, env });
+    assert.equal(add1.exitCode, 0);
+    assert.deepEqual(add1.data.excludedKeys, []);
+
+    // Tier removal + --all re-add
+    const rmTier = await runCli(["schedule", "remove", "--tier", "paid", "--json"], { uwHome, vaultDir, backend, env });
+    assert.equal(rmTier.exitCode, 0);
+    assert.deepEqual(rmTier.data.excludedKeys, ["personal.beta.paid"]);
+    const addAll = await runCli(["schedule", "add", "--all", "--json"], { uwHome, vaultDir, backend, env });
+    assert.equal(addAll.exitCode, 0);
+    assert.deepEqual(addAll.data.excludedKeys, []);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

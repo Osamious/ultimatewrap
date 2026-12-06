@@ -24,6 +24,7 @@ import { toFlagList } from "../argv.mjs";
 
 export function rebuildCanonicalState(ctx, { dryRun = false } = {}) {
   const paths = uwPaths(ctx.uwHome);
+  const cfg = loadConfig(ctx.uwHome);
   const meta = loadVaultMetadata(ctx.vaultDir);
   const filtered = filterRegistry(meta.keys, meta.providers);
   const chosenKeys = chooseKeys(filtered, meta.keyChoices);
@@ -46,6 +47,7 @@ export function rebuildCanonicalState(ctx, { dryRun = false } = {}) {
     benchStore,
     fidelityStore,
     healthStore,
+    scheduleExcludedKeys: cfg.schedule?.excludedKeys ?? [],
     now: ctx.now,
   });
 

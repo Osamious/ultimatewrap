@@ -4,6 +4,7 @@ import {
   filterRegistry,
   chooseKeys,
   credentialTarget,
+  normalizeScheduleKeyId,
   discoverAll,
   loadDiscovered,
   saveDiscovered,
@@ -11,15 +12,26 @@ import {
   uwPaths,
 } from "@uw/core";
 
-export async function cmdDiscover({ flags, ctx }) {
+export async function cmdDiscover({ flags, ctx, excludeKeyIds = null }) {
   const paths = uwPaths(ctx.uwHome);
   const meta = loadVaultMetadata(ctx.vaultDir);
   const filtered = filterRegistry(meta.keys, meta.providers);
   const chosen = chooseKeys(filtered, meta.keyChoices);
 
+  const excludedSet = new Set(
+    (excludeKeyIds ?? []).map((id) => normalizeScheduleKeyId(id)).filter(Boolean),
+  );
   const filterProv = flags.provider ? String(flags.provider).trim() : null;
+  const excludedProviders = [];
   const profiles = Object.entries(chosen)
     .filter(([name]) => !filterProv || name === filterProv)
+    .filter(([name, key]) => {
+      if (excludedSet.has(normalizeScheduleKeyId(key.id))) {
+        excludedProviders.push(name);
+        return false;
+      }
+      return true;
+    })
     .map(([name, key]) => ({
       provider: name,
       ...meta.providers[name],
@@ -29,10 +41,14 @@ export async function cmdDiscover({ flags, ctx }) {
   if (profiles.length === 0) {
     return {
       exitCode: 0,
-      data: { ok: true, providers: {}, count: 0 },
+      data: { ok: true, providers: {}, count: 0, excludedProviders },
       text: filterProv
-        ? `No active provider/key matched "${filterProv}".`
-        : "No active providers with keys configured. Add a provider and key first.",
+        ? excludedProviders.length > 0
+          ? `Provider "${filterProv}" is excluded from weekly refresh.`
+          : `No active provider/key matched "${filterProv}".`
+        : excludedProviders.length > 0
+          ? `All ${excludedProviders.length} active provider(s) are excluded from weekly refresh.`
+          : "No active providers with keys configured. Add a provider and key first.",
     };
   }
 
@@ -52,8 +68,8 @@ export async function cmdDiscover({ flags, ctx }) {
     },
   );
 
-  // Merge with previous providers when filtering to a single provider
-  const merged = filterProv && prev?.providers
+  // Merge with previous providers when filtering to a single provider or skipping scheduled exclusions
+  const merged = (filterProv || excludedProviders.length > 0) && prev?.providers
     ? { ...doc, providers: { ...prev.providers, ...doc.providers } }
     : doc;
 
@@ -78,7 +94,7 @@ export async function cmdDiscover({ flags, ctx }) {
 
   return {
     exitCode: 0,
-    data: { ok: true, discoveredFile: paths.discoveredFile, providers: doc.providers },
+    data: { ok: true, discoveredFile: paths.discoveredFile, providers: doc.providers, excludedProviders },
     text: lines.join("\n"),
   };
 }

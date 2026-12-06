@@ -13,7 +13,7 @@ import {
   buildJoinIndex,
   joinCatalogEntry,
   priceOf,
-  inferPricingTier,
+  badgeOf,
   resolvedContextTokens,
 } from "../catalog/join.mjs";
 import { admitRemoteModels } from "../catalog/denylist.mjs";
@@ -42,7 +42,9 @@ function resolveProviderModelList(providerName, profile, discoveredDoc, catalogI
       const byId = new Map(rawList.map((m) => [typeof m === "string" ? m : m.id, m]));
       return kept.map((id) => {
         const meta = byId.get(id);
-        return typeof meta === "object" && meta !== null ? { id, ...meta, _discovered: true } : { id, _discovered: true };
+        return typeof meta === "object" && meta !== null
+          ? { id, ...meta, _discovered: true, _vouched: true }
+          : { id, _discovered: true, _vouched: true };
       });
     }
   }
@@ -52,12 +54,13 @@ function resolveProviderModelList(providerName, profile, discoveredDoc, catalogI
     return admitRemoteModels(providerName, profile.models, { warn: false }).kept.map((id) => ({
       id,
       _discovered: false,
+      _vouched: true,
     }));
   }
 
   const lookupProvider = profile?.catalogAs ?? providerName;
   const catModels = catalogIndex?.byProvider?.get?.(lookupProvider) ?? [];
-  return catModels.map((m) => ({ id: m.model, _discovered: false }));
+  return catModels.map((m) => ({ id: m.model, _discovered: false, _vouched: false }));
 }
 
 /**
@@ -71,11 +74,19 @@ export function buildInventory({
   benchStore = null,
   fidelityStore = null,
   healthStore = null,
+  scheduleExcludedKeys = null,
   now = () => new Date(),
 } = {}) {
   const nowDate = now();
   const nowMs = nowDate.getTime();
   const joinIndex = catalog ? buildJoinIndex(catalog) : null;
+  const excludedKeySet = new Set(
+    Array.isArray(scheduleExcludedKeys)
+      ? scheduleExcludedKeys.map((k) => String(k ?? "").trim().replace(/^LLMKEY:/, "")).filter(Boolean)
+      : scheduleExcludedKeys instanceof Set
+        ? [...scheduleExcludedKeys].map((k) => String(k ?? "").trim().replace(/^LLMKEY:/, "")).filter(Boolean)
+        : [],
+  );
 
   const models = [];
   const providerSummaries = {};
@@ -86,6 +97,7 @@ export function buildInventory({
 
     const wire = resolveWireProtocol({ provider: providerName, ...profile });
     const credTarget = keyEntry.credentialTarget ?? credentialTarget(keyEntry.id);
+    const weeklyRefresh = !excludedKeySet.has(String(keyEntry.id ?? "").trim());
     const catalogProvider = profile.catalogAs ?? providerName;
     const health = summarizeProviderHealth(healthStore, providerName, { nowMs });
     const rawModels = resolveProviderModelList(providerName, profile, discovered, catalog);
@@ -114,11 +126,17 @@ export function buildInventory({
               ? "catalog"
               : "unknown";
 
-      const price = priceOf(catEntry, catalogProvider) ?? priceOf(catEntry, null);
-      const pricingTier = inferPricingTier(catEntry, catalogProvider);
-      const freeByTag = /(^|[:/_.-])free($|[:/_.-])/i.test(modelId);
-      const isFree = pricingTier === "free" || keyEntry.tier === "free" || freeByTag;
-      const badge = isFree ? "FREE" : price ? "PAID" : null;
+      const price = priceOf(catEntry, catalogProvider);
+      const cadence = typeof profile.grantCadence === "string" ? profile.grantCadence : "";
+      const planCovered = Boolean(profile.planCovered);
+      const badge = badgeOf(catEntry, {
+        cadence,
+        planCovered,
+        providerName: catalogProvider,
+        id: modelId,
+        vouched: Boolean(raw._vouched),
+      });
+      const isFree = badge === "FREE" || badge === "FREE?";
 
       const bKey = benchKey(providerName, modelId);
       const benchEntry = benchStore?.records?.[bKey] ?? null;
@@ -142,6 +160,7 @@ export function buildInventory({
         keyId: keyEntry.id,
         keyTier: keyEntry.tier ?? "paid",
         credentialTarget: credTarget,
+        weeklyRefresh,
         baseUrl: profile.baseUrl,
         wire,
         extraHeaders: profile.extraHeaders ?? null,
@@ -168,9 +187,9 @@ export function buildInventory({
         },
         pricing: {
           free: isFree,
-          badge,
-          inputPerMillion: price ? price.in : (catEntry?.pricing?.inputPerMillion ?? null),
-          outputPerMillion: price ? price.out : (catEntry?.pricing?.outputPerMillion ?? null),
+          badge: badge || null,
+          inputPerMillion: price ? price.in : null,
+          outputPerMillion: price ? price.out : null,
         },
         bench: {
           primary: primaryBench,
@@ -208,6 +227,7 @@ export function buildInventory({
     providerSummaries[providerName] = {
       keyId: keyEntry.id,
       keyTier: keyEntry.tier ?? "paid",
+      weeklyRefresh,
       wire,
       modelCount: count,
       healthStatus: health.providerStatus,

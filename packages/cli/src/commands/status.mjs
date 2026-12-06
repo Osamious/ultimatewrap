@@ -112,7 +112,7 @@ export async function cmdStatus({ ctx }) {
     `  Bench/Policy:  ${data.benchRecords} bench record(s), ${data.policyEligible} policy-eligible model(s)`,
     `  Live health:   ${data.liveModels.observed} observed model(s), ${data.liveModels.coolingDown} cooling down${liveSources.length ? ` (sources: ${liveSources.join(", ")})` : ""}`,
     `  Extensions:    ${data.extensions.loaded.length} loaded${data.extensions.errors ? `, ${data.extensions.errors} error(s)` : ""}`,
-    `  Schedule:      ${cfg.schedule.enabled ? `${cfg.schedule.dayOfWeek} ${String(cfg.schedule.hour).padStart(2, "0")}:${String(cfg.schedule.minute).padStart(2, "0")}` : "disabled"}`,
+    `  Schedule:      ${cfg.schedule.enabled ? `${cfg.schedule.dayOfWeek} ${String(cfg.schedule.hour).padStart(2, "0")}:${String(cfg.schedule.minute).padStart(2, "0")}` : "disabled"}${cfg.schedule.excludedKeys?.length ? ` (${cfg.schedule.excludedKeys.length} key(s) excluded)` : ""}`,
     `  Last refresh:  ${data.lastRefreshAt ?? "never"}`,
   ];
 

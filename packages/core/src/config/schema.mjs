@@ -67,6 +67,7 @@ export function defaultConfig() {
       dayOfWeek: "sunday",
       hour: 3,
       minute: 0,
+      excludedKeys: [],
     },
     extensions: {
       enabled: true,
@@ -220,7 +221,19 @@ export function validateConfig(raw) {
     const dayOfWeek = rawDay.toLowerCase();
     const hour = assertIntRange(raw.schedule.hour ?? def.schedule.hour, 0, 23, "schedule.hour");
     const minute = assertIntRange(raw.schedule.minute ?? def.schedule.minute, 0, 59, "schedule.minute");
-    schedule = { enabled, dayOfWeek, hour, minute };
+    let excludedKeys = def.schedule.excludedKeys;
+    if (raw.schedule.excludedKeys !== undefined) {
+      if (!Array.isArray(raw.schedule.excludedKeys)) fail("schedule.excludedKeys must be an array");
+      excludedKeys = [];
+      for (const id of raw.schedule.excludedKeys) {
+        if (typeof id !== "string" || id.trim() === "") {
+          fail("schedule.excludedKeys entries must be non-empty strings");
+        }
+        const normalized = id.trim().replace(/^LLMKEY:/, "");
+        if (normalized && !excludedKeys.includes(normalized)) excludedKeys.push(normalized);
+      }
+    }
+    schedule = { enabled, dayOfWeek, hour, minute, excludedKeys };
   }
 
   // extensions
@@ -342,6 +355,27 @@ export function loadConfig(uwHome = resolveUwHome()) {
     );
   }
   return validateConfig(raw);
+}
+
+/**
+ * Normalize a key id (stripping an optional `LLMKEY:` credential target prefix).
+ */
+export function normalizeScheduleKeyId(keyId) {
+  return String(keyId ?? "").trim().replace(/^LLMKEY:/, "");
+}
+
+/**
+ * Return `true` when `keyId` is included in the weekly refresh scheduler (the default
+ * unless explicitly listed in `schedule.excludedKeys`).
+ */
+export function isKeyScheduledForRefresh(schedule, keyId) {
+  const id = normalizeScheduleKeyId(keyId);
+  if (!id) return true;
+  const list = Array.isArray(schedule?.excludedKeys) ? schedule.excludedKeys : [];
+  for (const item of list) {
+    if (normalizeScheduleKeyId(item) === id) return false;
+  }
+  return true;
 }
 
 /**

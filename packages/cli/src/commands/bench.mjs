@@ -8,6 +8,7 @@ import {
   runBenchSweep,
   probeToolFidelity,
   benchKey,
+  normalizeScheduleKeyId,
   uwPaths,
   writeJsonAtomic,
   readJsonOr,
@@ -35,7 +36,25 @@ async function resolveActiveTransport(flags, ctx) {
   return { cfg, transport, primaryName };
 }
 
-export async function cmdBench({ flags, ctx }) {
+function filterOutExcludedRows(rows, excludeKeyIds) {
+  const excludedSet = new Set(
+    (excludeKeyIds ?? []).map((id) => normalizeScheduleKeyId(id)).filter(Boolean),
+  );
+  if (excludedSet.size === 0) return { rows, excludedRows: 0 };
+  const kept = [];
+  let excludedRows = 0;
+  for (const row of rows) {
+    const keyId = normalizeScheduleKeyId(row.keyId ?? row.credentialTarget ?? "");
+    if (keyId && excludedSet.has(keyId)) {
+      excludedRows += 1;
+    } else {
+      kept.push(row);
+    }
+  }
+  return { rows: kept, excludedRows };
+}
+
+export async function cmdBench({ flags, ctx, excludeKeyIds = null }) {
   const paths = uwPaths(ctx.uwHome);
   const inv = loadInventory(paths.inventoryFile);
   if (!inv || inv.models.length === 0) {
@@ -49,7 +68,9 @@ export async function cmdBench({ flags, ctx }) {
   const { cfg, transport, primaryName } = await resolveActiveTransport(flags, ctx);
   const filterProv = flags.provider ? String(flags.provider).trim() : null;
   const limit = flags.limit ? Number(flags.limit) : null;
-  let rows = inv.models.filter((m) => !filterProv || m.provider === filterProv);
+  const byProv = inv.models.filter((m) => !filterProv || m.provider === filterProv);
+  const { rows: filteredRows, excludedRows } = filterOutExcludedRows(byProv, excludeKeyIds);
+  let rows = filteredRows;
   if (Number.isInteger(limit) && limit > 0) rows = rows.slice(0, limit);
 
   const backend = ctx.getBackend();
@@ -90,17 +111,18 @@ export async function cmdBench({ flags, ctx }) {
       probed: res.probed,
       skipped: res.skipped,
       reused: res.reused,
+      excludedRows,
       totalSpentUsd: res.totalSpentUsd,
       stoppedEarly: res.stoppedEarly ?? null,
       abortedReason: res.abortedReason ?? null,
     },
     text: res.ok
-      ? `Bench (${transport.name}): probed=${res.probed}, reused=${res.reused}, skipped=${res.skipped}, spent=$${res.totalSpentUsd}`
+      ? `Bench (${transport.name}): probed=${res.probed}, reused=${res.reused}, skipped=${res.skipped}${excludedRows ? `, excluded=${excludedRows}` : ""}, spent=$${res.totalSpentUsd}`
       : `Bench aborted: ${res.abortedReason}`,
   };
 }
 
-export async function cmdFidelity({ flags, ctx }) {
+export async function cmdFidelity({ flags, ctx, excludeKeyIds = null }) {
   const paths = uwPaths(ctx.uwHome);
   const inv = loadInventory(paths.inventoryFile);
   if (!inv || inv.models.length === 0) {
@@ -114,7 +136,9 @@ export async function cmdFidelity({ flags, ctx }) {
   const { transport } = await resolveActiveTransport(flags, ctx);
   const filterProv = flags.provider ? String(flags.provider).trim() : null;
   const limit = flags.limit ? Number(flags.limit) : null;
-  let rows = inv.models.filter((m) => !filterProv || m.provider === filterProv);
+  const byProv = inv.models.filter((m) => !filterProv || m.provider === filterProv);
+  const { rows: filteredRows, excludedRows } = filterOutExcludedRows(byProv, excludeKeyIds);
+  let rows = filteredRows;
   if (Number.isInteger(limit) && limit > 0) rows = rows.slice(0, limit);
 
   const backend = ctx.getBackend();
@@ -159,7 +183,7 @@ export async function cmdFidelity({ flags, ctx }) {
 
   return {
     exitCode: 0,
-    data: { ok: true, transport: transport.name, probed: rows.length, passed, failed },
-    text: `Fidelity (${transport.name}): probed=${rows.length}, passed=${passed}, failed=${failed}`,
+    data: { ok: true, transport: transport.name, probed: rows.length, passed, failed, excludedRows },
+    text: `Fidelity (${transport.name}): probed=${rows.length}, passed=${passed}, failed=${failed}${excludedRows ? `, excluded=${excludedRows}` : ""}`,
   };
 }
